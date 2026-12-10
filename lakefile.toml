@@ -1,0 +1,6 @@
+name = "lean-in-lean"
+version = "0.1.0"
+defaultTargets = ["LeanInLean"]
+
+[[lean_lib]]
+name = "LeanInLean"
