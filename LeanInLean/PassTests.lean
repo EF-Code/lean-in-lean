@@ -35,12 +35,23 @@ private def fixture (i : Nat) : CompilerM (Code .pure × Nat) := do
   let needed := #[1,1,3,4][i % 4]!
   return (.let a (.let b (.let c (.let d (.return keep)))), needed)
 
+private def sameDefinedResult (input output : Code .pure) : Bool :=
+  let expected := evalNative (fun _ => 0) input
+  expected.isSome && expected == evalNative (fun _ => 0) output
+
 private def runFixtures : CompilerM Unit := do
   for i in List.range 256 do
     let (input, liveCount) ← fixture i
     let output ← applyUpstream input
     unless checkPassResult input output do
       throwError "real ElimDead rejected on fixture {i}"
+    let expected := match i % 4 with
+      | 0 => i
+      | 1 => i+2
+      | _ => 2*i+2
+    unless evalNative (fun _ => 0) input == some expected &&
+        evalNative (fun _ => 42) output == some expected do
+      throwError "unexpected native result on fixture {i}"
     unless countLets output == liveCount do
       throwError "unexpected liveness result on fixture {i}"
   logInfo "ElimDead: 256 constructed LCNF fixtures accepted"
@@ -74,6 +85,8 @@ private def runGraphs : CompilerM Unit := do
     let output ← applyUpstream input
     unless checkPassResult input output do
       throwError "real ElimDead rejected on dependency graph {i}"
+    unless sameDefinedResult input output do
+      throwError "native result differs on graph {i}"
     removed := removed + (countLets input - countLets output)
   unless removed > 0 do throwError "dependency fixtures did not exercise deletion"
   logInfo m!"ElimDead: 512 generated dependency graphs accepted ({removed} bindings removed)"
@@ -123,7 +136,29 @@ private def runLowered : CompilerM Unit := do
     let after ← applyUpstream before
     unless checkPassResult before after do
       throwError "ElimDead rejected lowered source fixture {i}: before={← ppCode before}; after={← ppCode after}"
+    unless evalNative (fun _ => 7) before == some (2*(i+2)) &&
+        evalNative (fun _ => 11) after == some (2*(i+2)) do
+      throwError "unexpected native result on lowered fixture {i}"
   logInfo "ElimDead: 16 Lean expressions lowered by upstream toLCNF and accepted"
+
+private def certificateInput : Code .pure :=
+  let x : LetDecl .pure := ⟨⟨`certificate.x⟩, `x, mkConst ``Nat, .lit (.nat 19)⟩
+  let y : LetDecl .pure := ⟨⟨`certificate.y⟩, `y, mkConst ``Nat, .lit (.nat 23)⟩
+  .let x (.let y (.return y.fvarId))
+
+private def certificateOutput : Code .pure :=
+  let y : LetDecl .pure := ⟨⟨`certificate.y⟩, `y, mkConst ``Nat, .lit (.nat 23)⟩
+  .let y (.return y.fvarId)
+
+/-- A concrete certificate checked by kernel reduction, separate from the
+executed compiler fixtures. -/
+example : checkPassResult certificateInput certificateOutput = true := by
+  decide +kernel
+
+example (env : NativeEnv) :
+    ∃ n, evalNative env certificateInput = some n ∧
+      evalNative env certificateOutput = some n :=
+  checkPassResult_native certificateInput certificateOutput env (by decide +kernel)
 
 run_meta do
   (runFixtures *> runGraphs *> testRejects *> runLowered).run

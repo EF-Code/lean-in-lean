@@ -11,10 +11,10 @@ which studies the proof-checking kernel.
 - [Dead-let soundness](LeanInLean/DeadLet.lean): removing unused let
   bindings preserves evaluation in a small, total language with lexical
   shadowing.
-- [LCNF output checker](LeanInLean/LCNFBridge.lean): if the checker accepts
-  a before/after pair from the supported Nat fragment, its decoded
-  programs have identical results. The test suite uses Lean's real pass
-  at v4.36.0, rather than a reimplementation.
+- [LCNF output checker](LeanInLean/LCNFBridge.lean): for supported
+  before/after pairs that pass validation, direct evaluation of the two
+  native LCNF programs returns the same natural number. Tests exercise
+  Lean's real dead-code elimination pass at v4.36.0.
 
 See [the bridge notes](docs/lcnf-bridge.md) for the accepted syntax,
 guarantee, and remaining trust boundary. The project does not yet verify
