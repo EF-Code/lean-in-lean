@@ -13,9 +13,21 @@ private def binderIds : Code .pure → Option (List FVarId)
   | .return _ => some []
   | _ => none
 
+private def scopeHas (id : FVarId) : List FVarId → Bool
+  | [] => false
+  | key :: keys => (id.name == key.name) || scopeHas id keys
+
+private theorem scopeHas_eq_contains (id : FVarId) (scope : List FVarId) :
+    scopeHas id scope = scope.contains id := by
+  induction scope with
+  | nil => rfl
+  | cons key tail ih =>
+    rw [scopeHas, List.contains_cons, ih]
+    cases id; cases key; rfl
+
 private def unique : List FVarId → Bool
   | [] => true
-  | key :: keys => !keys.contains key && unique keys
+  | key :: keys => !scopeHas key keys && unique keys
 
 private def position (id : FVarId) : List FVarId → Option Nat
   | [] => none
@@ -23,7 +35,7 @@ private def position (id : FVarId) : List FVarId → Option Nat
 
 private def readVar (names scope : List FVarId) (id : FVarId) :
     Option DeadLet.Expr := do
-  if !scope.contains id then none
+  if !scopeHas id scope then none
   else return .var (← position id names)
 
 private inductive NatRhs where
@@ -64,7 +76,7 @@ private def decodeCode (names scope : List FVarId) :
     Code .pure → Option DeadLet.Expr
   | .return id => readVar names scope id
   | .let decl k => do
-    if !isNatType decl.type || scope.contains decl.fvarId then none
+    if !isNatType decl.type || scopeHas decl.fvarId scope then none
     else
       let x ← position decl.fvarId names
       let rhs ← decodeValue names scope decl.value
@@ -258,5 +270,308 @@ theorem checkPassResult_native (input output : Code .pure) (env : NativeEnv)
   let model : DeadLet.Env := fun i => (names[i]?.map env).getD 0
   refine ⟨eval _ model, decodeCode_correct input (agree_init names env) ha, ?_⟩
   rw [decodeCode_correct output (agree_init names env) hb, agrees model]
+
+private def ScopeDrop (gone : FVarId) (old new : List FVarId) : Prop :=
+  scopeHas gone old = true ∧
+  (∀ id, scopeHas id new = true → scopeHas id old = true) ∧
+  (∀ id, scopeHas id old = true → scopeHas id new = false → id = gone)
+
+private theorem ScopeDrop.head (gone : FVarId) (scope : List FVarId) :
+    ScopeDrop gone (gone :: scope) scope := by
+  refine ⟨by simp [scopeHas], ?_, ?_⟩
+  · intro id h
+    simp [scopeHas, h]
+  · intro id hOld hNew
+    have e : id.name = gone.name := by
+      simpa [scopeHas, hNew, Name.beq_iff_eq] using hOld
+    cases id; cases gone; simp_all
+
+private theorem ScopeDrop.keep {gone : FVarId} {old new : List FVarId}
+    (drop : ScopeDrop gone old new) (keep : FVarId) :
+    ScopeDrop gone (keep :: old) (keep :: new) := by
+  refine ⟨by simp [scopeHas, drop.1], ?_, ?_⟩
+  · intro id
+    cases h : (id.name == keep.name) with
+    | false => simpa [scopeHas, h] using drop.2.1 id
+    | true => simp [scopeHas, h]
+  · intro id hOld hNew
+    cases h : (id.name == keep.name) with
+    | false =>
+      exact drop.2.2 id (by simpa [scopeHas, h] using hOld)
+        (by simpa [scopeHas, h] using hNew)
+    | true => simp [scopeHas, h] at hNew
+
+private theorem readVar_drop {names old new : List FVarId} {gone id : FVarId}
+    {n : Nat} {expr : DeadLet.Expr}
+    (drop : ScopeDrop gone old new) (posGone : position gone names = some n)
+    (h : readVar names old id = some expr) (unused : ¬ Free expr n) :
+    readVar names new id = some expr := by
+  cases hOld : scopeHas id old with
+  | false => simp [readVar, hOld] at h
+  | true =>
+    cases hNew : scopeHas id new with
+    | true => simpa [readVar, hOld, hNew] using h
+    | false =>
+      have equal := drop.2.2 id hOld hNew
+      subst id
+      simp [readVar, hOld, posGone] at h
+      subst expr
+      exact False.elim (unused rfl)
+
+private theorem decodeRhs_drop {names old new : List FVarId} {gone : FVarId}
+    {n : Nat} {rhs : NatRhs} {expr : DeadLet.Expr}
+    (drop : ScopeDrop gone old new) (posGone : position gone names = some n)
+    (h : decodeRhs names old rhs = some expr) (unused : ¬ Free expr n) :
+    decodeRhs names new rhs = some expr := by
+  cases rhs with
+  | literal k => exact h
+  | alias id => exact readVar_drop drop posGone h unused
+  | succ id =>
+    cases hId : readVar names old id with
+    | none => simp [decodeRhs, hId] at h
+    | some a =>
+      simp [decodeRhs, hId] at h
+      subst expr
+      have reduced := readVar_drop drop posGone hId (fun hFree => unused (Or.inl hFree))
+      simp [decodeRhs, reduced]
+  | add id jd =>
+    cases ha : readVar names old id <;> cases hb : readVar names old jd <;>
+      simp [decodeRhs, ha, hb] at h
+    subst expr
+    have ra := readVar_drop drop posGone ha (fun hFree => unused (Or.inl hFree))
+    have rb := readVar_drop drop posGone hb (fun hFree => unused (Or.inr hFree))
+    simp [decodeRhs, ra, rb]
+
+private theorem decodeValue_drop {names old new : List FVarId} {gone : FVarId}
+    {n : Nat} {rhs : LetValue .pure} {expr : DeadLet.Expr}
+    (drop : ScopeDrop gone old new) (posGone : position gone names = some n)
+    (h : decodeValue names old rhs = some expr) (unused : ¬ Free expr n) :
+    decodeValue names new rhs = some expr := by
+  cases c : classify rhs with
+  | none => simp [decodeValue, c] at h
+  | some decoded =>
+    have h' : decodeRhs names old decoded = some expr := by simpa [decodeValue, c] using h
+    simpa [decodeValue, c] using decodeRhs_drop drop posGone h' unused
+
+private theorem gate_drop {old new : List FVarId} {gone : FVarId}
+    (drop : ScopeDrop gone old new) (decl : LetDecl .pure)
+    (gate : ¬(!isNatType decl.type || scopeHas decl.fvarId old) = true) :
+    (!isNatType decl.type || scopeHas decl.fvarId new) = false := by
+  have typed : isNatType decl.type = true := by
+    cases ty : isNatType decl.type <;> simp_all
+  cases fresh : scopeHas decl.fvarId new with
+  | false => simp [typed]
+  | true => exact False.elim (gate (by simp [drop.2.1 _ fresh]))
+
+/-- Removing an earlier binder from scope is safe if no free use survives. -/
+private theorem decodeCode_drop (code : Code .pure) {names old new : List FVarId}
+    {gone : FVarId} {n : Nat} {expr : DeadLet.Expr}
+    (drop : ScopeDrop gone old new) (posGone : position gone names = some n)
+    (h : decodeCode names old code = some expr) (unused : ¬ Free expr n) :
+    decodeCode names new code = some expr := by
+  cases code with
+  | «return» id => exact readVar_drop drop posGone h unused
+  | «let» decl k =>
+    unfold decodeCode at h
+    split at h
+    · simp at h
+    · rename_i gate
+      cases pos : position decl.fvarId names with
+      | none => simp [pos] at h
+      | some index =>
+        cases hRhs : decodeValue names old decl.value with
+        | none => simp [pos, hRhs] at h
+        | some rhs =>
+          cases hBody : decodeCode names (decl.fvarId :: old) k with
+          | none => simp [pos, hRhs, hBody] at h
+          | some body =>
+            simp [pos, hRhs, hBody] at h
+            subst expr
+            have notShadowed : n ≠ index := by
+              intro same
+              subst index
+              have h1 := position_lookup gone names posGone
+              have h2 := position_lookup decl.fvarId names pos
+              have ids : gone = decl.fvarId := Option.some.inj (h1.symm.trans h2)
+              exact gate (by simp [← ids, drop.1])
+            have rhs' := decodeValue_drop drop posGone hRhs (fun hf => unused (Or.inl hf))
+            have body' := decodeCode_drop k (drop.keep decl.fvarId) posGone hBody
+              (fun hf => unused (Or.inr ⟨notShadowed, hf⟩))
+            simp [decodeCode, gate_drop drop decl gate, pos, rhs', body']
+  | _ => simp [decodeCode] at h
+termination_by structural code
+
+private theorem readVar_fixed {names scope : List FVarId} {id : FVarId}
+    {expr : DeadLet.Expr} (h : readVar names scope id = some expr) :
+    elimDead expr = expr := by
+  cases inScope : scopeHas id scope <;> cases pos : position id names <;>
+    simp [readVar, inScope, pos] at h
+  subst expr
+  rfl
+
+private theorem decodeRhs_fixed {names scope : List FVarId} {rhs : NatRhs}
+    {expr : DeadLet.Expr} (h : decodeRhs names scope rhs = some expr) :
+    elimDead expr = expr := by
+  cases rhs with
+  | literal n =>
+    simp [decodeRhs] at h
+    subst expr
+    rfl
+  | alias id => exact readVar_fixed h
+  | succ id =>
+    cases e : readVar names scope id <;> simp [decodeRhs, e] at h
+    subst expr
+    simp [elimDead, readVar_fixed e]
+  | add id jd =>
+    cases ha : readVar names scope id <;> cases hb : readVar names scope jd <;>
+      simp [decodeRhs, ha, hb] at h
+    subst expr
+    simp [elimDead, readVar_fixed ha, readVar_fixed hb]
+
+private theorem decodeValue_fixed {names scope : List FVarId} {rhs : LetValue .pure}
+    {expr : DeadLet.Expr} (h : decodeValue names scope rhs = some expr) :
+    elimDead expr = expr := by
+  cases c : classify rhs with
+  | none => simp [decodeValue, c] at h
+  | some decoded => exact decodeRhs_fixed (rhs := decoded) (by simpa [decodeValue, c] using h)
+
+/-- Total, opt-in producer on the same fragment as the checker. It retains
+original native declarations; no output declarations are synthesized. -/
+private def produceCode (names scope : List FVarId) :
+    Code .pure → Option (Code .pure × DeadLet.Expr)
+  | .return id => do
+    return (.return id, ← readVar names scope id)
+  | .let decl k => do
+    if !isNatType decl.type || scopeHas decl.fvarId scope then none
+    else
+      let x ← position decl.fvarId names
+      let rhs ← decodeValue names scope decl.value
+      let (out, body) ← produceCode names (decl.fvarId :: scope) k
+      if Free body x then some (.let decl out, .letE x rhs body)
+      else some (out, body)
+  | _ => none
+
+private theorem produceCode_complete (code : Code .pure) {names scope : List FVarId}
+    {expr : DeadLet.Expr} (h : decodeCode names scope code = some expr) :
+    ∃ out, produceCode names scope code = some (out, elimDead expr) ∧
+      decodeCode names scope out = some (elimDead expr) := by
+  cases code with
+  | «return» id =>
+    change readVar names scope id = some expr at h
+    cases hScope : scopeHas id scope <;> cases hPos : position id names <;>
+      simp [readVar, hScope, hPos] at h
+    subst expr
+    exact ⟨.return id, by simp [produceCode, readVar, hScope, hPos, elimDead],
+      by simp [decodeCode, readVar, hScope, hPos, elimDead]⟩
+  | «let» decl k =>
+    unfold decodeCode at h
+    split at h
+    · simp at h
+    · rename_i gate
+      cases pos : position decl.fvarId names with
+      | none => simp [pos] at h
+      | some index =>
+        cases hRhs : decodeValue names scope decl.value with
+        | none => simp [pos, hRhs] at h
+        | some rhs =>
+          cases hBody : decodeCode names (decl.fvarId :: scope) k with
+          | none => simp [pos, hRhs, hBody] at h
+          | some body =>
+            simp [pos, hRhs, hBody] at h
+            subst expr
+            obtain ⟨out, built, decoded⟩ := produceCode_complete k hBody
+            by_cases live : Free (elimDead body) index
+            · refine ⟨.let decl out, ?_, ?_⟩
+              · simp [produceCode, gate, pos, hRhs, built, elimDead, decodeValue_fixed hRhs, live]
+              · simp [decodeCode, gate, pos, hRhs, decoded, elimDead, decodeValue_fixed hRhs, live]
+            · refine ⟨out, ?_, ?_⟩
+              · simp [produceCode, gate, pos, hRhs, built, elimDead, live]
+              · simpa [elimDead, live] using
+                  decodeCode_drop out (ScopeDrop.head decl.fvarId scope) pos decoded live
+  | _ => simp [decodeCode] at h
+termination_by structural code
+
+/-- Exactly the existing checker's input domain: identity must decode on
+both sides. This predicate does not require an optimizer to remove anything. -/
+def Supported (input : Code .pure) : Prop :=
+  ∃ expr, decodePair input input = some (expr, expr)
+
+/-- Produce native code with a total algorithm. Return `none` outside the
+supported fragment. This is not Lean's upstream `Decl.elimDeadVars`. -/
+def produceAccepted (input : Code .pure) : Option (Code .pure) := do
+  let names ← binderIds input
+  if unique names then
+    return (← produceCode names [] input).1
+  else none
+
+/-- Every supported input produces a native output accepted by the
+unchanged checker, without executing the validator as a fallback. -/
+theorem produceAccepted_complete (input : Code .pure) (h : Supported input) :
+    ∃ out, produceAccepted input = some out ∧ checkPassResult input out = true := by
+  obtain ⟨expr, hPair⟩ := h
+  unfold decodePair at hPair
+  cases hNames : binderIds input <;> simp [hNames] at hPair
+  rename_i names
+  obtain ⟨valid, hPair⟩ := hPair
+  cases hDec : decodeCode names [] input <;> simp [hDec] at hPair
+  subst expr
+  obtain ⟨out, built, decoded⟩ := produceCode_complete input hDec
+  exact ⟨out, by simp [produceAccepted, hNames, valid, built],
+    by simp [checkPassResult, decodePair, hNames, valid, hDec, decoded]⟩
+
+private theorem produceCode_input (code : Code .pure) (names scope : List FVarId)
+    (built : (produceCode names scope code).isSome = true) :
+    (decodeCode names scope code).isSome = true := by
+  cases code with
+  | «return» id =>
+    cases h : readVar names scope id <;> simp [produceCode, decodeCode, h] at *
+  | «let» decl k =>
+    by_cases blocked : (!isNatType decl.type || scopeHas decl.fvarId scope) = true
+    · simp [produceCode, blocked] at built
+    · cases pos : position decl.fvarId names with
+      | none => simp [produceCode, blocked, pos] at built
+      | some index =>
+        cases hr : decodeValue names scope decl.value with
+        | none => simp [produceCode, blocked, pos, hr] at built
+        | some rhs =>
+          cases done : produceCode names (decl.fvarId :: scope) k with
+          | none => simp [produceCode, blocked, pos, hr, done] at built
+          | some result =>
+            have ok := produceCode_input k names (decl.fvarId :: scope) (by simp [done])
+            cases hk : decodeCode names (decl.fvarId :: scope) k <;>
+              simp [decodeCode, blocked, pos, hr, hk] at *
+  | _ => simp [produceCode] at built
+termination_by structural code
+
+/-- The producer's domain is exactly the original checker input fragment. -/
+theorem produceAccepted_domain (input : Code .pure) :
+    (produceAccepted input).isSome = true ↔ Supported input := by
+  constructor
+  · intro built
+    cases hNames : binderIds input with
+    | none => simp [produceAccepted, hNames] at built
+    | some names =>
+      by_cases uniqueNames : unique names = true
+      · have inner : (produceCode names [] input).isSome = true := by
+          cases done : produceCode names [] input <;>
+            simp [produceAccepted, hNames, uniqueNames, done] at *
+        have dom := produceCode_input input names [] inner
+        cases dec : decodeCode names [] input <;> simp [dec] at dom
+        rename_i expr
+        exact ⟨expr, by simp [decodePair, hNames, uniqueNames, dec]⟩
+      · simp [produceAccepted, hNames, uniqueNames] at built
+  · intro h
+    obtain ⟨out, built, _⟩ := produceAccepted_complete input h
+    simp [built]
+
+/-- Stronger than existence: the produced output is accepted and both
+native evaluations return one and the same defined value. -/
+theorem produceAccepted_preserves (input : Code .pure) (env : NativeEnv)
+    (h : Supported input) :
+    ∃ out n, produceAccepted input = some out ∧ checkPassResult input out = true ∧
+      evalNative env input = some n ∧ evalNative env out = some n := by
+  obtain ⟨out, produced, accepted⟩ := produceAccepted_complete input h
+  obtain ⟨n, before, after⟩ := checkPassResult_native input out env accepted
+  exact ⟨out, n, produced, accepted, before, after⟩
 
 end LeanInLean.LCNFBridge
