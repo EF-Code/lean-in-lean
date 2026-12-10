@@ -39,12 +39,23 @@ private def sameDefinedResult (input output : Code .pure) : Bool :=
   let expected := evalNative (fun _ => 0) input
   expected.isSome && expected == evalNative (fun _ => 0) output
 
+/-- Differential tests tie the replacement to the existing compiler's
+output on these examples, without identifying the two implementations. -/
+private def checkProducer (input upstream : Code .pure) : CompilerM Unit := do
+  let some output := produceAccepted input
+    | throwError "total producer rejected a positive fixture"
+  unless checkPassResult input output && sameDefinedResult input output do
+    throwError "producer returned a bad output"
+  unless decide (decodePair input output = decodePair input upstream) do
+    throwError "producer and upstream output decode differently"
+
 private def runFixtures : CompilerM Unit := do
   for i in List.range 256 do
     let (input, liveCount) ← fixture i
     let output ← applyUpstream input
     unless checkPassResult input output do
       throwError "real ElimDead rejected on fixture {i}"
+    checkProducer input output
     let expected := match i % 4 with
       | 0 => i
       | 1 => i+2
@@ -85,6 +96,7 @@ private def runGraphs : CompilerM Unit := do
     let output ← applyUpstream input
     unless checkPassResult input output do
       throwError "real ElimDead rejected on dependency graph {i}"
+    checkProducer input output
     unless sameDefinedResult input output do
       throwError "native result differs on graph {i}"
     removed := removed + (countLets input - countLets output)
@@ -121,6 +133,12 @@ private def testRejects : CompilerM Unit := do
   for (caseName, x, y) in rejected do
     if checkPassResult x y then throwError "unexpected certificate: {caseName}"
   logInfo "ElimDead: 10 negative controls rejected"
+  let unsupported : List (Code .pure) :=
+    [duplicate, forwardRef, .return a.fvarId, .let alteredType (.return a.fvarId),
+     .let str (.return str.fvarId), .let a (.let unknownName (.return unknownName.fvarId))]
+  for code in unsupported do
+    if (produceAccepted code).isSome then throwError "producer admitted unsupported code"
+  logInfo "Producer: 6 malformed or unsupported inputs rejected"
 
 private def natConstructors : Nat → Lean.Expr
   | 0 => mkConst ``Nat.zero
@@ -136,6 +154,7 @@ private def runLowered : CompilerM Unit := do
     let after ← applyUpstream before
     unless checkPassResult before after do
       throwError "ElimDead rejected lowered source fixture {i}: before={← ppCode before}; after={← ppCode after}"
+    checkProducer before after
     unless evalNative (fun _ => 7) before == some (2*(i+2)) &&
         evalNative (fun _ => 11) after == some (2*(i+2)) do
       throwError "unexpected native result on lowered fixture {i}"
@@ -160,7 +179,16 @@ example (env : NativeEnv) :
       evalNative env certificateOutput = some n :=
   checkPassResult_native certificateInput certificateOutput env (by decide +kernel)
 
+example : Supported certificateInput :=
+  (produceAccepted_domain certificateInput).mp (by decide +kernel)
+
+example : (match produceAccepted certificateInput with
+    | some out => checkPassResult certificateInput out
+    | none => false) = true := by
+  decide +kernel
+
 run_meta do
   (runFixtures *> runGraphs *> testRejects *> runLowered).run
+  logInfo "Producer: matched the decoded upstream result on 784 inputs"
 
 end LeanInLean.PassTests

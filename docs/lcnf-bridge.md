@@ -44,6 +44,38 @@ correspondence theorem for Lean's executable backend. Effects, recursion,
 polymorphism, join points, closures, foreign calls, and native code
 generation are out of scope.
 
+## Universal production
+
+`produceAccepted` is a structurally recursive optimizer on native
+`Code .pure`. It transforms the continuation first, then retains an
+original declaration exactly when its name is free in the transformed
+continuation. It does not run the checker to decide whether to return
+an output. It rejects unsupported inputs.
+
+- `produceAccepted_domain` proves that it returns an output **exactly**
+  when the original input passes the decoder's well-formedness checks.
+- `produceAccepted_complete` proves that every such input has a
+  produced output accepted by the checker.
+- `produceAccepted_preserves` additionally proves that direct native
+  evaluation of the input and produced output returns the same number.
+
+The key obligation is scope preservation: removing a binding cannot
+invalidate the residual native program when no free use of that
+binding survives. A second lemma shows that the allowed right-hand sides
+are already fixed points of the verified optimizer, so retaining the
+original native declaration agrees with the checker's normal form.
+
+These are theorems about the total producer in this repository.
+Lean 4.36.0's upstream `Decl.elimDeadVars` calls
+[`Code.elimDead`](https://github.com/leanprover/lean4/blob/v4.36.0/src/Lean/Compiler/LCNF/ElimDead.lean#L64),
+a `partial def` whose body is
+[opaque to the kernel](https://lean-lang.org/doc/reference/latest/Definitions/Recursive-Definitions/#partial-and-unsafe-definitions).
+The published API does not supply the recursive equations needed for
+this proof. Establishing a universal guarantee for the shipped pass
+would require an upstream refactor to a proof-visible worker, or a
+machine-checked correspondence to its implementation. We have not
+proved such correspondence or installed the new producer into Lean.
+
 ## Reproduce
 
 ```sh
@@ -55,7 +87,10 @@ The second command applies upstream `Decl.elimDeadVars` to 256
 constructed fixtures and 512 generated dependency graphs. It also
 lowers 16 Lean expressions through upstream `toLCNF` before applying
 the pass. All 784 accepted pairs are evaluated directly on their LCNF
-instructions; ten negative controls test rejection. A separate pair of
+instructions. The total producer matches the decoded upstream result
+on all 784 inputs, and rejects six malformed or unsupported inputs.
+Ten checker negative controls also test rejection. A separate pair of
 concrete LCNF terms has a certificate proved by kernel reduction
-(`decide +kernel`, not `native_decide`). That pair is independent of
+(`decide +kernel`, not `native_decide`). Producer acceptance also
+reduces in the kernel on this fixture. That pair is independent of
 the executed compiler fixtures.

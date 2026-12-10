@@ -16,6 +16,11 @@ which studies the proof-checking kernel.
   native LCNF programs returns the same natural number. Tests exercise
   Lean's real dead-code elimination pass at v4.36.0.
 
+- [Certified producer](LeanInLean/LCNFBridge.lean): for every supported
+  native input, the total optimizer produces an output that the checker
+  accepts. It is an alternative implementation, not a proof about
+  Lean’s shipped pass.
+
 See [the bridge notes](docs/lcnf-bridge.md) for the accepted syntax,
 guarantee, and remaining trust boundary. The project does not yet verify
 that the production pass is correct for all inputs.
