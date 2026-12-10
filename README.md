@@ -2,30 +2,29 @@
 
 Formal verification of Lean 4 compiler passes.
 
-The first milestone is dead-code elimination in Lean Compiler Normal Form
-(LCNF). This project complements [Lean4Lean](https://arxiv.org/abs/2403.14064),
-which studies the proof-checking kernel, rather than duplicating it.
+This project starts with dead-code elimination in Lean Compiler Normal Form
+(LCNF). It complements [Lean4Lean](https://arxiv.org/abs/2403.14064),
+which studies the proof-checking kernel.
 
-## What is proved now
+## Current results
 
-`LeanInLean.DeadLet.elimDead_correct` proves that removing unused let bindings
-preserves evaluation in an executable model with natural-number arithmetic,
-total evaluation, and lexical shadowing. The model is deliberately small:
-it is not Lean's LCNF and the theorem does not verify Lean's compiler.
+- [Dead-let soundness](LeanInLean/DeadLet.lean): removing unused let
+  bindings preserves evaluation in a small, total language with lexical
+  shadowing.
+- [LCNF output checker](LeanInLean/LCNFBridge.lean): if the checker accepts
+  a before/after pair from the supported Nat fragment, its decoded
+  programs have identical results. The test suite uses Lean's real pass
+  at v4.36.0, rather than a reimplementation.
 
-## Next milestone
+See [the bridge notes](docs/lcnf-bridge.md) for the accepted syntax,
+guarantee, and remaining trust boundary. The project does not yet verify
+that the production pass is correct for all inputs.
 
-Pin the [upstream LCNF pass](https://github.com/leanprover/lean4/blob/v4.36.0/src/Lean/Compiler/LCNF/ElimDead.lean),
-state a semantics for a precisely bounded LCNF fragment, and relate the
-model to that fragment and the pass's actual implementation. Keep effects,
-divergence, foreign calls, and low-level resource behavior outside the
-first theorem's scope. A proof about a separate model is not a proof about
-the production implementation.
+## Build and test
 
-## Build
-
-Install the Lean toolchain selected by `lean-toolchain`, then run:
+With the toolchain pinned in `lean-toolchain`:
 
 ```sh
 lake build
+lake env lean LeanInLean/PassTests.lean
 ```
