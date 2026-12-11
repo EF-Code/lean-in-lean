@@ -21,6 +21,10 @@ which studies the proof-checking kernel.
   accepts. It is an alternative implementation, not a proof about
   Lean’s shipped pass.
 
+- [Proof-visible upstream patch](docs/proof-visible-worker.md): refactors
+  Lean 4.36's own dead-code worker into a total definition and exposes
+  equations for its compiler entry point. The patch is not merged upstream.
+
 See [the bridge notes](docs/lcnf-bridge.md) for the accepted syntax,
 guarantee, and remaining trust boundary. The project does not yet verify
 that the production pass is correct for all inputs.

@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Compile the actual patched upstream module; leave the installed toolchain untouched.
+set -euo pipefail
+repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+cd "$repo"
+pinned=611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9
+if [[ $(lean --githash) != "$pinned" ]]; then
+  echo "This overlay requires the repository's pinned Lean 4.36.0 toolchain." >&2
+  exit 1
+fi
+prefix=$(lean --print-prefix)
+module=Lean/Compiler/LCNF/ElimDead
+work=$(mktemp -d "${TMPDIR:-/tmp}/lean-elim-visible.XXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+mkdir -p "$work/src/Lean/Compiler/LCNF" "$work/lib"
+install -m 0644 "$prefix/src/lean/$module.lean" "$work/src/$module.lean"
+printf '%s  %s\n' c5a22e15eab79ebd6ef1e8f302095c69aeaccb12275f7468b505b03cde97a582 \
+  "$work/src/$module.lean" | sha256sum -c -
+patch --batch -p1 -d "$work" < patches/lean-v4.36-proof-visible-elim-dead.patch
+
+# Lean searches for a top-level package directory as a unit. Mirror its
+# original files with symlinks, then replace only this module's artifacts.
+cp -as "$prefix/lib/lean/Lean" "$work/lib/"
+for suffix in .olean .olean.private .olean.server .ilean .ir .ir.sig; do
+  rm -f -- "$work/lib/$module$suffix"
+done
+lean --root="$work/src" -o "$work/lib/$module.olean" "$work/src/$module.lean"
+
+lake build
+lake env lean LeanInLean/PassTests.lean | tee "$work/stock.log"
+
+# Unlike the dispatcher, this public wrapper has no symbol in the stock
+# toolchain. Calling it ensures the tests execute the patched worker.
+python3 - "$work/direct-pass-tests.lean" <<'PY'
+from pathlib import Path
+import sys
+
+source = Path("LeanInLean/PassTests.lean").read_text()
+start = "private def applyUpstream (input : Code .pure) : CompilerM (Code .pure) := do"
+end = "\nprivate def countLets"
+assert source.count(start) == source.count(end) == 1
+i = source.index(start) + len(start)
+j = source.index(end, i)
+Path(sys.argv[1]).write_text(source[:i] + "\n  input.elimDeadVisible.run' {}\n" + source[j:])
+PY
+
+export LCNF_OVERLAY="$work/lib"
+lake env bash -c 'LEAN_PATH="$LCNF_OVERLAY:${LEAN_PATH:-}" lean "$1"' _ \
+  "$work/direct-pass-tests.lean" | tee "$work/patched.log"
+diff -u "$work/stock.log" "$work/patched.log"
+lake env bash -c 'LEAN_PATH="$LCNF_OVERLAY:${LEAN_PATH:-}" lean tests/ProofVisibleWorker.lean'

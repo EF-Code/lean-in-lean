@@ -76,6 +76,10 @@ would require an upstream refactor to a proof-visible worker, or a
 machine-checked correspondence to its implementation. We have not
 proved such correspondence or installed the new producer into Lean.
 
+A [candidate upstream refactor](proof-visible-worker.md) now exposes
+the patched worker's recursion. This does not retroactively prove
+anything about the opaque stock worker.
+
 ## Reproduce
 
 ```sh
