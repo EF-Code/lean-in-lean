@@ -1,3 +1,4 @@
+import Lean.Compiler.LCNF.ElimDead
 import LeanInLean.LCNFBridge
 import Lean.Compiler.LCNF.ToLCNF
 import Lean.Compiler.LCNF.PrettyPrinter

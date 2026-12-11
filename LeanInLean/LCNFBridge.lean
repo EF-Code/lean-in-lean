@@ -1,5 +1,10 @@
-import Lean.Compiler.LCNF.ElimDead
-import LeanInLean.DeadLet
+module
+
+public import Lean.Compiler.LCNF.Basic
+public import LeanInLean.DeadLet
+import all Lean.Expr
+
+@[expose] public section
 
 /-! A fail-closed checker for a straight-line, pure Nat subset of Lean's LCNF. -/
 
@@ -8,12 +13,12 @@ namespace LeanInLean.LCNFBridge
 open Lean Lean.Compiler.LCNF
 open LeanInLean.DeadLet
 
-private def binderIds : Code .pure → Option (List FVarId)
+def binderIds : Code .pure → Option (List FVarId)
   | .let decl k => (decl.fvarId :: ·) <$> binderIds k
   | .return _ => some []
   | _ => none
 
-private def scopeHas (id : FVarId) : List FVarId → Bool
+def scopeHas (id : FVarId) : List FVarId → Bool
   | [] => false
   | key :: keys => (id.name == key.name) || scopeHas id keys
 
@@ -25,27 +30,27 @@ private theorem scopeHas_eq_contains (id : FVarId) (scope : List FVarId) :
     rw [scopeHas, List.contains_cons, ih]
     cases id; cases key; rfl
 
-private def unique : List FVarId → Bool
+def unique : List FVarId → Bool
   | [] => true
   | key :: keys => !scopeHas key keys && unique keys
 
-private def position (id : FVarId) : List FVarId → Option Nat
+def position (id : FVarId) : List FVarId → Option Nat
   | [] => none
   | key :: keys => if id.name = key.name then some 0 else Nat.succ <$> position id keys
 
-private def readVar (names scope : List FVarId) (id : FVarId) :
+def readVar (names scope : List FVarId) (id : FVarId) :
     Option DeadLet.Expr := do
   if !scopeHas id scope then none
   else return .var (← position id names)
 
-private inductive NatRhs where
+inductive NatRhs where
   | literal (n : Nat)
   | alias (x : FVarId)
   | succ (x : FVarId)
   | add (a b : FVarId)
 
 /-- Syntactic whitelist shared by the decoder and the native semantics. -/
-private def classify : LetValue .pure → Option NatRhs
+def classify : LetValue .pure → Option NatRhs
   | .lit (.nat n) => some (.literal n)
   | .fvar id args => if args.isEmpty then some (.alias id) else none
   | .const fn levels args _ =>
@@ -58,21 +63,21 @@ private def classify : LetValue .pure → Option NatRhs
       | _ => none
   | _ => none
 
-private def decodeRhs (names scope : List FVarId) : NatRhs → Option DeadLet.Expr
+def decodeRhs (names scope : List FVarId) : NatRhs → Option DeadLet.Expr
   | .literal n => some (.lit n)
   | .alias x => readVar names scope x
   | .succ x => do return .add (← readVar names scope x) (.lit 1)
   | .add a b => do return .add (← readVar names scope a) (← readVar names scope b)
 
-private def decodeValue (names scope : List FVarId) (value : LetValue .pure) :
+def decodeValue (names scope : List FVarId) (value : LetValue .pure) :
     Option DeadLet.Expr :=
   (classify value).bind (decodeRhs names scope)
 
-private def isNatType : Lean.Expr → Bool
+def isNatType : Lean.Expr → Bool
   | .const name [] => name == ``Nat
   | _ => false
 
-private def decodeCode (names scope : List FVarId) :
+def decodeCode (names scope : List FVarId) :
     Code .pure → Option DeadLet.Expr
   | .return id => readVar names scope id
   | .let decl k => do
@@ -116,10 +121,10 @@ theorem checkPassResult_sound (input output : Code .pure)
 /-- Native environments are keyed by Lean's own free-variable identifiers. -/
 abbrev NativeEnv := FVarId → Nat
 
-private def bindNative (env : NativeEnv) (x : FVarId) (value : Nat) : NativeEnv :=
+def bindNative (env : NativeEnv) (x : FVarId) (value : Nat) : NativeEnv :=
   fun y => if y.name = x.name then value else env y
 
-private def evalRhs (env : NativeEnv) : NatRhs → Nat
+def evalRhs (env : NativeEnv) : NatRhs → Nat
   | .literal n => n
   | .alias x => env x
   | .succ x => Nat.succ (env x)
@@ -437,7 +442,7 @@ private theorem decodeValue_fixed {names scope : List FVarId} {rhs : LetValue .p
 
 /-- Total, opt-in producer on the same fragment as the checker. It retains
 original native declarations; no output declarations are synthesized. -/
-private def produceCode (names scope : List FVarId) :
+def produceCode (names scope : List FVarId) :
     Code .pure → Option (Code .pure × DeadLet.Expr)
   | .return id => do
     return (.return id, ← readVar names scope id)

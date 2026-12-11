@@ -1,4 +1,8 @@
-import Init
+module
+
+public import Init
+
+@[expose] public section
 
 /-! Dead-let elimination for a total, pure language with lexical shadowing. -/
 
