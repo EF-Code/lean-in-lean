@@ -1,0 +1,101 @@
+--- a/src/Lean/Compiler/LCNF/ElimDead.lean
++++ b/src/Lean/Compiler/LCNF/ElimDead.lean
+@@ -7,6 +7,7 @@
+ 
+ prelude
+ public import Lean.Compiler.LCNF.PassManager
++public import LeanInLean.CompilerPlan
+ import Init.Omega
+ import Init.Data.Array.Attach
+ import Init.Data.Array.Mem
+@@ -153,15 +154,87 @@
+   rw [Code.elimDead]
+   simp [LetValue.safeToElim, collectLetValueM, elimDeadLetUses]
+ 
+-public def Decl.elimDeadVars (decl : Decl pu) : CompilerM (Decl pu) := do
++public def Decl.elimDeadVarsFallback (decl : Decl pu) : CompilerM (Decl pu) := do
+   return { decl with value := (← decl.value.mapCodeM fun code => code.elimDead.run' {}) }
+ 
+-public theorem Decl.elimDeadVars_eq_visible (decl : Decl pu) :
+-    decl.elimDeadVars = (do
++public theorem Decl.elimDeadVarsFallback_eq_visible (decl : Decl pu) :
++    decl.elimDeadVarsFallback = (do
+       let value ← decl.value.mapCodeM fun code => code.elimDeadVisible.run' {}
+       pure { decl with value }) := by
+   rfl
+ 
++/-- The supported pure fragment uses a proved optimizer. All remaining
++bodies use the proof-visible general traversal. -/
++public def Decl.elimDeadVarsPure (decl : Decl .pure) : CompilerM (Decl .pure) :=
++  match decl.value with
++  | .code input =>
++    match LeanInLean.CompilerPlan.build input with
++    | some plan => do
++      plan.erase.forM eraseLetDecl
++      pure { decl with value := .code plan.output }
++    | none => decl.elimDeadVarsFallback
++  | .extern _ => decl.elimDeadVarsFallback
++
++/-- A fresh symbol for testing the dispatch even with stock libraries loaded. -/
++public def Decl.elimDeadVarsCertified (decl : Decl pu) : CompilerM (Decl pu) :=
++  match pu with
++  | .pure => decl.elimDeadVarsPure
++  | .impure => decl.elimDeadVarsFallback
++
++public def Decl.elimDeadVars (decl : Decl pu) : CompilerM (Decl pu) :=
++  decl.elimDeadVarsCertified
++
++public theorem Decl.elimDeadVars_eq_certified (decl : Decl pu) :
++    decl.elimDeadVars = decl.elimDeadVarsCertified := by
++  simp only [Decl.elimDeadVars]
++
++/-- The actual patched pass is the finite local-context update followed by
++return of checked code. There is no checker or unchecked fallback on this
++branch. The equality describes the CompilerM action, not a claim that the
++entire compiler or arbitrary runtime effects are verified. -/
++public theorem Decl.elimDeadVars_accepts_supported
++    (decl : Decl .pure) (input : Code .pure) (body : decl.value = .code input)
++    (supported : LeanInLean.LCNFBridge.Supported input) :
++    ∃ plan, LeanInLean.CompilerPlan.build input = some plan ∧
++      LeanInLean.LCNFBridge.checkPassResult input plan.output = true ∧
++      decl.elimDeadVars = (do
++        plan.erase.forM eraseLetDecl
++        pure { decl with value := .code plan.output }) := by
++  obtain ⟨plan, planned, checked⟩ := LeanInLean.CompilerPlan.build_supported input supported
++  exact ⟨plan, planned, checked, by
++    simp [Decl.elimDeadVars, Decl.elimDeadVarsCertified, Decl.elimDeadVarsPure, body, planned]⟩
++
++public theorem Decl.elimDeadVars_preserves_supported
++    (decl : Decl .pure) (input : Code .pure) (body : decl.value = .code input)
++    (supported : LeanInLean.LCNFBridge.Supported input)
++    (env : LeanInLean.LCNFBridge.NativeEnv) :
++    ∃ (plan : LeanInLean.CompilerPlan.Plan) (n : Nat),
++      LeanInLean.LCNFBridge.checkPassResult input plan.output = true ∧
++      LeanInLean.LCNFBridge.evalNative env input = some n ∧
++      LeanInLean.LCNFBridge.evalNative env plan.output = some n ∧
++      decl.elimDeadVars = (do
++        plan.erase.forM eraseLetDecl
++        pure { decl with value := .code plan.output }) := by
++  obtain ⟨plan, planned, checked, action⟩ :=
++    decl.elimDeadVars_accepts_supported input body supported
++  obtain ⟨_, n, before, after⟩ := LeanInLean.CompilerPlan.build_sound input plan env planned
++  exact ⟨plan, n, checked, before, after, action⟩
++
++public theorem Decl.elimDeadVars_unsupported
++    (decl : Decl .pure) (input : Code .pure) (body : decl.value = .code input)
++    (unsupported : ¬ LeanInLean.LCNFBridge.Supported input) :
++    decl.elimDeadVars = decl.elimDeadVarsFallback := by
++  cases planned : LeanInLean.CompilerPlan.build input with
++  | none =>
++    simp [Decl.elimDeadVars, Decl.elimDeadVarsCertified, Decl.elimDeadVarsPure, body, planned]
++  | some plan =>
++    exact False.elim (unsupported ((LeanInLean.CompilerPlan.build_domain input).mp
++      (by simp [planned])))
++
++public theorem Decl.elimDeadVars_impure (decl : Decl .impure) :
++    decl.elimDeadVars = decl.elimDeadVarsFallback := by
++  simp [Decl.elimDeadVars, Decl.elimDeadVarsCertified]
++
+ public def elimDeadVars (phase : Phase)  (occurrence : Nat) : Pass :=
+   Pass.mkPerDeclaration `elimDeadVars phase Decl.elimDeadVars occurrence
+ 

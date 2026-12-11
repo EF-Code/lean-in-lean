@@ -25,6 +25,10 @@ which studies the proof-checking kernel.
   Lean 4.36's own dead-code worker into a total definition and exposes
   equations for its compiler entry point. The patch is not merged upstream.
 
+- [Certified compiler dispatch](docs/certified-dispatch.md): an opt-in
+  overlay patch routes the supported fragment through the proved producer
+  and proves acceptance at the patched declaration entry point.
+
 See [the bridge notes](docs/lcnf-bridge.md) for the accepted syntax,
 guarantee, and remaining trust boundary. The project does not yet verify
 that the production pass is correct for all inputs.
@@ -36,4 +40,6 @@ With the toolchain pinned in `lean-toolchain`:
 ```sh
 lake build
 lake env lean LeanInLean/PassTests.lean
+# Optional: exercise the certified compiler overlay.
+bash scripts/check-proof-visible.sh --certified
 ```

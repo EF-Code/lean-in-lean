@@ -43,6 +43,7 @@ driver uses a symbol absent from stock Lean, so it does not simply call
 the old precompiled dispatcher. Four additional synthetic LCNF checks
 exercise case alternatives, local functions, join points and impure lets.
 
-This is proof infrastructure for the patched production path. Proving
-that the patched worker always returns a checker-accepted output on the
-supported Nat fragment remains separate work.
+The general worker's universal acceptance remains unproved.
+A [second patch](certified-dispatch.md) instead routes the supported Nat
+fragment to the certified producer and proves acceptance at the
+patched compiler entry point.
