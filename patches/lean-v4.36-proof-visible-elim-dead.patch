@@ -1,0 +1,114 @@
+--- a/src/Lean/Compiler/LCNF/ElimDead.lean
++++ b/src/Lean/Compiler/LCNF/ElimDead.lean
+@@ -7,6 +7,9 @@
+ 
+ prelude
+ public import Lean.Compiler.LCNF.PassManager
++import Init.Omega
++import Init.Data.Array.Attach
++import Init.Data.Array.Mem
+ 
+ /-!
+ This module implements a pass that does a syntactic use-def check for all let/fun/jp bindings and
+@@ -63,34 +66,36 @@
+     | .fap _ args => args.isEmpty
+     | .fvar .. => false
+ 
+-mutual
+-
+-partial def visitFunDecl (funDecl : FunDecl pu) : M (FunDecl pu) := do
+-  let value ← funDecl.value.elimDead
+-  funDecl.updateValue value
+-
+-partial def Code.elimDead (code : Code pu) : M (Code pu) := do
++def Code.elimDead (code : Code pu) : M (Code pu) := do
+   match code with
+   | .let decl k =>
+     let k ← k.elimDead
+     if (← get).contains decl.fvarId || !decl.value.safeToElim then
+       /- Remark: we don't need to collect `decl.type` because LCNF local declarations do not occur in types. -/
+       collectLetValueM decl.value
+-      return code.updateCont! k
++      return .let decl k
+     else
+       eraseLetDecl decl
+       return k
+   | .fun decl k _ | .jp decl k =>
+     let k ← k.elimDead
+     if (← get).contains decl.fvarId then
+-      let decl ← visitFunDecl decl
+-      return code.updateFun! decl k
++      match decl with
++      | .mk _ _ _ _ body =>
++        let value ← body.elimDead
++        let decl ← decl.updateValue value
++        return code.updateFun! decl k
+     else
+       eraseFunDecl decl
+       return k
+-  | .cases c =>
+-    let alts ← c.alts.mapMonoM fun alt => return alt.updateCode (← alt.getCode.elimDead)
+-    collectFVarM c.discr
++  | .cases (.mk _ _ discr alts) =>
++    let alts ← alts.attach.mapM fun alt => do
++      have _smaller := Array.sizeOf_lt_of_mem alt.property
++      match _hAlt : alt.val with
++      | .alt _ _ k _ => return alt.val.updateCode (← k.elimDead)
++      | .default k => return alt.val.updateCode (← k.elimDead)
++      | .ctorAlt _ k _ => return alt.val.updateCode (← k.elimDead)
++    collectFVarM discr
+     return code.updateAlts! alts
+   | .return fvarId => collectFVarM fvarId; return code
+   | .jmp fvarId args => collectFVarM fvarId; args.forM collectArgM; return code
+@@ -114,12 +119,49 @@
+     let k ← k.elimDead
+     collectFVarM fvarId
+     return code.updateCont! k
+-
+-end
++termination_by sizeOf code
++decreasing_by
++  all_goals simp_wf
++  all_goals first | omega | (rw [_hAlt] at _smaller; simp at _smaller; omega)
++
++/-- Proof interface for the worker actually called by `Decl.elimDeadVars`. -/
++public def Code.elimDeadVisible (code : Code pu) :
++    StateRefT UsedLocalDecls CompilerM (Code pu) :=
++  code.elimDead
++
++/-- The existing dependency collector, exposed for the pure-let equation. -/
++public def elimDeadLetUses (s : UsedLocalDecls) (value : LetValue pu) : UsedLocalDecls :=
++  collectLocalDeclsLetValue s value
++
++public theorem Code.elimDeadVisible_return (id : FVarId) :
++    (Code.return id : Code pu).elimDeadVisible =
++      (do modify (fun uses => uses.insert id); pure (.return id)) := by
++  unfold Code.elimDeadVisible
++  rw [Code.elimDead]
++
++public theorem Code.elimDeadVisible_let_pure (decl : LetDecl .pure) (k : Code .pure) :
++    (Code.let decl k).elimDeadVisible =
++      (do
++        let k' ← k.elimDeadVisible
++        if (← get).contains decl.fvarId then
++          modify (fun uses => elimDeadLetUses uses decl.value)
++          pure (.let decl k')
++        else
++          eraseLetDecl decl
++          pure k') := by
++  unfold Code.elimDeadVisible
++  rw [Code.elimDead]
++  simp [LetValue.safeToElim, collectLetValueM, elimDeadLetUses]
+ 
+ public def Decl.elimDeadVars (decl : Decl pu) : CompilerM (Decl pu) := do
+   return { decl with value := (← decl.value.mapCodeM fun code => code.elimDead.run' {}) }
+ 
++public theorem Decl.elimDeadVars_eq_visible (decl : Decl pu) :
++    decl.elimDeadVars = (do
++      let value ← decl.value.mapCodeM fun code => code.elimDeadVisible.run' {}
++      pure { decl with value }) := by
++  rfl
++
+ public def elimDeadVars (phase : Phase)  (occurrence : Nat) : Pass :=
+   Pass.mkPerDeclaration `elimDeadVars phase Decl.elimDeadVars occurrence
+ 
