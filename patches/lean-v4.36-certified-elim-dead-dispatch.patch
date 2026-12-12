@@ -8,7 +8,7 @@
  import Init.Omega
  import Init.Data.Array.Attach
  import Init.Data.Array.Mem
-@@ -153,15 +154,87 @@
+@@ -153,15 +154,107 @@
    rw [Code.elimDead]
    simp [LetValue.safeToElim, collectLetValueM, elimDeadLetUses]
  
@@ -31,7 +31,7 @@
 +  | .code input =>
 +    match LeanInLean.CompilerPlan.build input with
 +    | some plan => do
-+      plan.erase.forM eraseLetDecl
++      modifyLCtx plan.applyContext
 +      pure { decl with value := .code plan.output }
 +    | none => decl.elimDeadVarsFallback
 +  | .extern _ => decl.elimDeadVarsFallback
@@ -59,7 +59,7 @@
 +    ∃ plan, LeanInLean.CompilerPlan.build input = some plan ∧
 +      LeanInLean.LCNFBridge.checkPassResult input plan.output = true ∧
 +      decl.elimDeadVars = (do
-+        plan.erase.forM eraseLetDecl
++        modifyLCtx plan.applyContext
 +        pure { decl with value := .code plan.output }) := by
 +  obtain ⟨plan, planned, checked⟩ := LeanInLean.CompilerPlan.build_supported input supported
 +  exact ⟨plan, planned, checked, by
@@ -74,12 +74,32 @@
 +      LeanInLean.LCNFBridge.evalNative env input = some n ∧
 +      LeanInLean.LCNFBridge.evalNative env plan.output = some n ∧
 +      decl.elimDeadVars = (do
-+        plan.erase.forM eraseLetDecl
++        modifyLCtx plan.applyContext
 +        pure { decl with value := .code plan.output }) := by
 +  obtain ⟨plan, planned, checked, action⟩ :=
 +    decl.elimDeadVars_accepts_supported input body supported
 +  obtain ⟨_, n, before, after⟩ := LeanInLean.CompilerPlan.build_sound input plan env planned
 +  exact ⟨plan, n, checked, before, after, action⟩
++
++/-- On the certified branch the native compiler context update removes
++exactly the input-only pure let identifiers. This statement is independent
++of which declarations were initially present in the local context. -/
++public theorem Decl.elimDeadVars_context_supported
++    (decl : Decl .pure) (input : Code .pure) (body : decl.value = .code input)
++    (supported : LeanInLean.LCNFBridge.Supported input) :
++    ∃ plan, LeanInLean.CompilerPlan.build input = some plan ∧
++      decl.elimDeadVars = (do
++        modifyLCtx plan.applyContext
++        pure { decl with value := .code plan.output }) ∧
++      ∀ (ctx : LCtx) (id : FVarId),
++        (plan.applyContext ctx).letDeclsPure[id]? =
++          if ((LeanInLean.CompilerPlan.bindings input).map (·.fvarId)).contains id &&
++              !((LeanInLean.CompilerPlan.bindings plan.output).map (·.fvarId)).contains id
++          then none else ctx.letDeclsPure[id]? := by
++  obtain ⟨plan, planned, _, action⟩ :=
++    decl.elimDeadVars_accepts_supported input body supported
++  exact ⟨plan, planned, action, fun ctx id =>
++    LeanInLean.CompilerPlan.build_context_lookup input plan ctx id planned⟩
 +
 +public theorem Decl.elimDeadVars_unsupported
 +    (decl : Decl .pure) (input : Code .pure) (body : decl.value = .code input)

@@ -9,9 +9,22 @@ example (decl : Decl .pure) (input : Code .pure) (body : decl.value = .code inpu
     ∃ (plan : Plan) (n : Nat), checkPassResult input plan.output = true ∧
       evalNative env input = some n ∧ evalNative env plan.output = some n ∧
       decl.elimDeadVars = (do
-        plan.erase.forM eraseLetDecl
+        modifyLCtx plan.applyContext
         pure { decl with value := .code plan.output }) :=
   decl.elimDeadVars_preserves_supported input body supported env
+
+example (decl : Decl .pure) (input : Code .pure) (body : decl.value = .code input)
+    (supported : Supported input) :
+    ∃ plan, build input = some plan ∧
+      decl.elimDeadVars = (do
+        modifyLCtx plan.applyContext
+        pure { decl with value := .code plan.output }) ∧
+      ∀ (ctx : LCtx) (id : FVarId),
+        (plan.applyContext ctx).letDeclsPure[id]? =
+          if ((bindings input).map (·.fvarId)).contains id &&
+              !((bindings plan.output).map (·.fvarId)).contains id
+          then none else ctx.letDeclsPure[id]? :=
+  decl.elimDeadVars_context_supported input body supported
 
 example (decl : Decl .impure) :
     decl.elimDeadVars = decl.elimDeadVarsFallback := decl.elimDeadVars_impure
@@ -36,6 +49,7 @@ private def checkLocalContext : CompilerM Unit := do
   let a ← mkLetDecl (pu := .pure) `a ty (.lit (.nat 11))
   let dead ← mkLetDecl (pu := .pure) `dead ty (.lit (.nat 22))
   let alias ← mkLetDecl (pu := .pure) `deadAlias ty (.fvar dead.fvarId #[])
+  let untracked : FVarId := ⟨`untracked⟩
   let input : Code .pure := .let a (.let dead (.let alias (.return a.fvarId)))
   let some plan := build input | throwError "supported fixture did not produce a plan"
   unless plan.erase.map (·.fvarId) == [alias.fvarId, dead.fvarId] do
@@ -45,8 +59,9 @@ private def checkLocalContext : CompilerM Unit := do
   let .code output := result.value | throwError "non-code result"
   unless output == plan.output && checkPassResult input output do
     throwError "dispatch returned something other than the checked plan"
-  unless (← findLetDecl? (pu := .pure) a.fvarId).isSome &&
-      (← findLetDecl? (pu := .pure) unrelated.fvarId).isSome &&
+  unless (← findLetDecl? (pu := .pure) a.fvarId) == some a &&
+      (← findLetDecl? (pu := .pure) unrelated.fvarId) == some unrelated &&
+      (← findLetDecl? (pu := .pure) untracked).isNone &&
       (← findLetDecl? (pu := .pure) dead.fvarId).isNone &&
       (← findLetDecl? (pu := .pure) alias.fvarId).isNone do
     throwError "unexpected compiler local context after dispatch"
@@ -67,3 +82,5 @@ run_meta do
 
 #print axioms Lean.Compiler.LCNF.Decl.elimDeadVars_accepts_supported
 #print axioms Lean.Compiler.LCNF.Decl.elimDeadVars_preserves_supported
+#print axioms Lean.Compiler.LCNF.Decl.elimDeadVars_context_supported
+#print axioms LeanInLean.CompilerPlan.eraseContext_other_tables

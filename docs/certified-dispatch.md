@@ -13,7 +13,8 @@ For supported pure LCNF code, the entry point invokes the
 runs the previously proved total producer, records the original let
 declarations absent from its output, and orders their erasures
 continuation-first. The compiler applies those edits to its local
-context and returns the planned native code. It does not run the
+context with one `modifyLCtx` action and returns the planned native code.
+The action folds Lean's native `LCtx.eraseLetDecl` in the plan's order. It does not run the
 checker to decide whether to keep the result, so checker acceptance is
 a theorem, not a runtime filter. Unsupported, impure, and external
 declarations use the general worker.
@@ -32,6 +33,14 @@ declarations use the general worker.
 - `Decl.elimDeadVars_preserves_supported`: direct evaluation of the
   input and that output returns the same defined Nat under the specified
   fragment semantics.
+
+- `Decl.elimDeadVars_context_supported`: for any incoming native local
+  context and identifier, the exact context transformer used by the
+  patched action returns `none` for pure-let lookups of input-only
+  identifiers; every other pure-let lookup is unchanged.
+- `CompilerPlan.eraseContext_other_tables`: the same fold leaves pure
+  and impure parameter and function tables, and the impure let table,
+  unchanged.
 
 The patch also proves that unsupported pure bodies and impure declarations
 take the original fallback action.
