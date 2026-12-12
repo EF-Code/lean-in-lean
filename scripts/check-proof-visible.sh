@@ -88,6 +88,7 @@ if [[ "$mode" == "--certified" ]]; then
   lake env bash -c 'LEAN_PATH="$LCNF_OVERLAY:${LEAN_PATH:-}" lean tests/CompilerContextEntry.lean'
   # Use the ordinary compiler with an explicit test-only cpass registration.
   lake env lean tests/ScheduledContext.lean
+  lake env lean tests/PostSimpNumeral.lean
 else
   lake env bash -c 'LEAN_PATH="$LCNF_OVERLAY:${LEAN_PATH:-}" lean tests/ProofVisibleWorker.lean'
 fi

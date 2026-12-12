@@ -55,3 +55,35 @@ to 42. Additional tests reject missing and structurally wrong context entries.
 With the pinned toolchain, run `lake build` followed by
 `lake env lean tests/ScheduledContext.lean`. The full certified overlay test
 also runs this regression.
+
+## After the first base simplifier
+
+Clients can instead use
+`LeanInLean.ScheduledElimDead.installAfterFirstSimp`. This inserts the same
+guarded pass immediately after base `simp`, occurrence 0, before closed-term
+extraction. It does not change the whitelist, handle `OfNat` directly, or
+alter the order of any built-in stages.
+
+The [post-simplifier test](../tests/PostSimpNumeral.lean) observes normal
+source compilation at `init`, `pullInstances`, and the first `cse`. All
+three reject the ordinary numeral fixture with its nine lets, including
+instance and projection operations. The first `simp` does the work of
+lowering it to a native literal and removing unused bindings. The certified
+pass admits that one-let body with an **identity plan**, and evaluation
+returns 42. This is a reachability result, not an additional optimization
+on that fixture.
+
+A negative control against treating surface numeral syntax as its printed
+value installs a local `OfNat Nat 41` instance returning 73. Lean's own
+simplifier supplies the native value 74 for `Nat.succ 41`; the guarded pass
+preserves it, and evaluation returns 74. We neither rewrite user-defined
+instances nor assume numerals have a particular denotation.
+
+`CompilerPlan.build_literal_normal_form` proves for every binder identifier,
+name and natural number that a body consisting of one Nat literal binding
+and its return yields an identity plan with no erasures.
+`ContextGuard.guarded_literal_normal_form` proves that the guard selects
+this plan exactly when that declaration is present verbatim in the context.
+Neither theorem verifies the simplifier or proves that it normalizes every
+ordinary numeral expression. Run `lake env lean tests/PostSimpNumeral.lean`
+after `lake build`, or use the full certified overlay check.

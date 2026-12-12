@@ -198,6 +198,17 @@ local instance : LawfulBEq FVarId where
     change (name == name) = true
     exact beq_self_eq_true _
 
+/-- A body already in singleton Nat-literal normal form yields an exact
+identity plan. No context entries are selected for deletion. -/
+theorem build_literal_normal_form (id : FVarId) (binder : Name) (value : Nat) :
+    let decl : LetDecl .pure :=
+      { fvarId := id, binderName := binder, type := .const ``Nat [], value := .lit (.nat value) }
+    let body := Code.let decl (.return id)
+    build body = some { output := body, erase := [] } := by
+  simp [build, produceAccepted, binderIds, unique, produceCode, isNatType,
+    scopeHas, position, decodeValue, classify, decodeRhs, readVar, LeanInLean.DeadLet.Free,
+    planFor, bindings]
+
 /-- No lookup changes except to remove a listed pure let identifier. -/
 theorem eraseContext_lookup (ctx : LCtx) (erased : List (LetDecl .pure)) (id : FVarId) :
     (eraseContext ctx erased).letDeclsPure[id]? =

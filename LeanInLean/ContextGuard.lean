@@ -217,4 +217,32 @@ theorem guardedPlan_domain (ctx : LCtx) (body : Code .pure) :
     simp [guardedPlan, checkContext_complete ctx body supported exactInput,
       (build_domain body).mpr supported]
 
+/-- Matching native context is exactly the remaining condition for the
+guarded identity plan once the body is a singleton Nat literal. -/
+theorem guarded_literal_normal_form (ctx : LCtx) (id : FVarId) (binder : Name) (value : Nat) :
+    let decl : LetDecl .pure :=
+      { fvarId := id, binderName := binder, type := .const ``Nat [], value := .lit (.nat value) }
+    let body := Code.let decl (.return id)
+    guardedPlan ctx body = some { output := body, erase := [] } ↔
+      ctx.letDeclsPure[id]? = some decl := by
+  let d : LetDecl .pure :=
+    { fvarId := id, binderName := binder, type := .const ``Nat [], value := .lit (.nat value) }
+  let body := Code.let d (.return id)
+  change guardedPlan ctx body = some { output := body, erase := [] } ↔
+    ctx.letDeclsPure[id]? = some d
+  have built : build body = some { output := body, erase := [] } :=
+    build_literal_normal_form id binder value
+  have supported : Supported body := (build_domain body).mp (by rw [built]; rfl)
+  constructor
+  · intro admitted
+    have ctxOk := (guardedPlan_sound _ _ _ admitted).2.1
+    exact ctxOk d (by simp [body, bindings])
+  · intro lookup
+    have ctxOk : ContextRealizes ctx body := by
+      intro decl member
+      have eq : decl = d := by simpa [body, bindings] using member
+      subst decl
+      exact lookup
+    simp [guardedPlan, checkContext_complete _ _ supported ctxOk, built]
+
 end LeanInLean.ContextGuard

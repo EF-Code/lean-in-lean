@@ -50,4 +50,10 @@ def pass : Pass :=
 def installAfterInit : PassInstaller :=
   PassInstaller.installAfter .base `init fun _ => pass
 
+/-- Opt in after the compiler's first base simplifier, which can turn
+ordinary numeral applications into native literals. No additional
+lowering rule or change to the admitted fragment is installed here. -/
+def installAfterFirstSimp : PassInstaller :=
+  PassInstaller.installAfter .base `simp (fun _ => pass) (occurrence := 0)
+
 end LeanInLean.ScheduledElimDead
