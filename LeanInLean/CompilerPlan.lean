@@ -29,10 +29,10 @@ def returnTarget : Code .pure → Option FVarId
   | .return id => some id
   | _ => none
 
-private theorem decodeCode_binding_classified (code : Code .pure) (names scope : List FVarId)
+private theorem decodeCode_binding_admitted (code : Code .pure) (names scope : List FVarId)
     (expr : LeanInLean.DeadLet.Expr) (decoded : decodeCode names scope code = some expr)
     (d : LetDecl .pure) (member : d ∈ bindings code) :
-    (classify d.value).isSome = true := by
+    isNatType d.type = true ∧ (classify d.value).isSome = true := by
   cases code with
   | «let» head k =>
     cases gate : (!isNatType head.type || scopeHas head.fvarId scope) with
@@ -48,19 +48,22 @@ private theorem decodeCode_binding_classified (code : Code .pure) (names scope :
           | none => simp [decodeCode, gate, pos, rhs, tail] at decoded
           | some body =>
             rcases List.mem_cons.mp member with rfl | h
-            · cases c : classify d.value with
+            · have typed : isNatType d.type = true := by
+                cases t : isNatType d.type <;> simp_all
+              refine ⟨typed, ?_⟩
+              cases c : classify d.value with
               | none => simp [decodeValue, c] at rhs
               | some _ => rfl
-            · exact decodeCode_binding_classified k names (head.fvarId :: scope) body tail d h
+            · exact decodeCode_binding_admitted k names (head.fvarId :: scope) body tail d h
   | _ => simp [bindings] at member
 termination_by structural code
 
-/-- A retained zero-argument global other than Nat.zero excludes the body from
-the certified fragment. ExtractClosed can produce exactly this shape. -/
-theorem unsupported_of_nullary_global (code : Code .pure) (d : LetDecl .pure)
-    (member : d ∈ bindings code) (name : Name) (notZero : name ≠ ``Nat.zero)
-    (global : d.value = .const name [] #[]) : ¬ Supported code := by
-  rintro ⟨expr, pair⟩
+/-- Every declaration in a supported body has the admitted Nat type and
+syntactically recognized right-hand side. -/
+theorem supported_binding_admitted (code : Code .pure) (supported : Supported code)
+    (d : LetDecl .pure) (member : d ∈ bindings code) :
+    isNatType d.type = true ∧ (classify d.value).isSome = true := by
+  obtain ⟨expr, pair⟩ := supported
   have existsDec : ∃ names, decodeCode names [] code = some expr := by
     cases ids : binderIds code with
     | none => simp [decodePair, ids] at pair
@@ -74,7 +77,15 @@ theorem unsupported_of_nullary_global (code : Code .pure) (d : LetDecl .pure)
           simp [decodePair, ids, ok, dec] at pair
           exact ⟨names, dec.trans (congrArg some pair)⟩
   obtain ⟨names, decoded⟩ := existsDec
-  have admitted := decodeCode_binding_classified code names [] expr decoded d member
+  exact decodeCode_binding_admitted code names [] expr decoded d member
+
+/-- A retained zero-argument global other than Nat.zero excludes the body from
+the certified fragment. ExtractClosed can produce exactly this shape. -/
+theorem unsupported_of_nullary_global (code : Code .pure) (d : LetDecl .pure)
+    (member : d ∈ bindings code) (name : Name) (notZero : name ≠ ``Nat.zero)
+    (global : d.value = .const name [] #[]) : ¬ Supported code := by
+  intro supported
+  have admitted := (supported_binding_admitted code supported d member).2
   have different : (name == ``Nat.zero) = false :=
     Bool.eq_false_iff.mpr (fun h => notZero (Name.beq_iff_eq.mp h))
   simp [global, classify, different] at admitted

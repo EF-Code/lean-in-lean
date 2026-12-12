@@ -31,6 +31,10 @@ which studies the proof-checking kernel.
   changes at the patched declaration entry point, including preservation
   of retained declarations and resolution of the original return operand.
 
+- [Opt-in guarded schedule](docs/guarded-schedule.md): an early pure pass
+  checks exact native context entries before optimizing and has an
+  ordinary source compilation witness.
+
 See [the bridge notes](docs/lcnf-bridge.md) for the accepted syntax,
 guarantee, and remaining trust boundary. The project does not yet verify
 that the production pass is correct for all inputs.
