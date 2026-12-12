@@ -42,6 +42,14 @@ declarations use the general worker.
   and impure parameter and function tables, and the impure let table,
   unchanged.
 
+- `Decl.elimDeadVars_coherent_supported`: optimized bindings are an
+  ordered subsequence of the original full native declarations. The
+  terminal identifier is unchanged and still bound. If the before-context
+  had the exact declaration at each input binding, the after-context has
+  the exact declaration at every surviving binding, including the returned
+  one. This is a precondition on the incoming context, not a claim that
+  previous compiler passes always establish it.
+
 The patch also proves that unsupported pure bodies and impure declarations
 take the original fallback action.
 

@@ -28,7 +28,8 @@ which studies the proof-checking kernel.
 - [Certified compiler dispatch](docs/certified-dispatch.md): an opt-in
   overlay patch routes the supported fragment through the proved producer
   and proves acceptance and the exact native local-context lookup
-  changes at the patched declaration entry point.
+  changes at the patched declaration entry point, including preservation
+  of retained declarations and resolution of the original return operand.
 
 See [the bridge notes](docs/lcnf-bridge.md) for the accepted syntax,
 guarantee, and remaining trust boundary. The project does not yet verify

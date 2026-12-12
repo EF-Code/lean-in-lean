@@ -8,7 +8,7 @@
  import Init.Omega
  import Init.Data.Array.Attach
  import Init.Data.Array.Mem
-@@ -153,15 +154,107 @@
+@@ -153,15 +154,135 @@
    rw [Code.elimDead]
    simp [LetValue.safeToElim, collectLetValueM, elimDeadLetUses]
  
@@ -100,6 +100,34 @@
 +    decl.elimDeadVars_accepts_supported input body supported
 +  exact ⟨plan, planned, action, fun ctx id =>
 +    LeanInLean.CompilerPlan.build_context_lookup input plan ctx id planned⟩
++
++/-- On the certified branch the optimized body keeps an ordered subsequence
++of exact native declarations. The same terminal variable is still bound,
++and it resolves to the same declaration under the updated local context. -/
++public theorem Decl.elimDeadVars_coherent_supported
++    (decl : Decl .pure) (input : Code .pure) (body : decl.value = .code input)
++    (supported : LeanInLean.LCNFBridge.Supported input) :
++    ∃ (plan : LeanInLean.CompilerPlan.Plan) (ret : LetDecl .pure),
++      LeanInLean.CompilerPlan.build input = some plan ∧
++      decl.elimDeadVars = (do
++        modifyLCtx plan.applyContext
++        pure { decl with value := .code plan.output }) ∧
++      (LeanInLean.CompilerPlan.bindings plan.output).Sublist
++        (LeanInLean.CompilerPlan.bindings input) ∧
++      LeanInLean.CompilerPlan.returnTarget input = some ret.fvarId ∧
++      LeanInLean.CompilerPlan.returnTarget plan.output = some ret.fvarId ∧
++      ∀ ctx : LCtx, LeanInLean.CompilerPlan.ContextRealizes ctx input →
++        LeanInLean.CompilerPlan.ContextRealizes (plan.applyContext ctx) plan.output ∧
++        (plan.applyContext ctx).letDeclsPure[ret.fvarId]? = some ret := by
++  obtain ⟨plan, planned, _, action⟩ :=
++    decl.elimDeadVars_accepts_supported input body supported
++  obtain ⟨ret, bound, before, after⟩ :=
++    LeanInLean.CompilerPlan.build_return_binding input plan planned
++  refine ⟨plan, ret, planned, action,
++    (LeanInLean.CompilerPlan.build_structure input plan planned).1, before, after, ?_⟩
++  intro ctx hctx
++  have outCtx := LeanInLean.CompilerPlan.build_context_realizes input plan ctx planned hctx
++  exact ⟨outCtx, outCtx ret bound⟩
 +
 +public theorem Decl.elimDeadVars_unsupported
 +    (decl : Decl .pure) (input : Code .pure) (body : decl.value = .code input)
