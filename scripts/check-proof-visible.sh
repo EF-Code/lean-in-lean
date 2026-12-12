@@ -77,6 +77,15 @@ lake env bash -c 'LEAN_PATH="$LCNF_OVERLAY:${LEAN_PATH:-}" lean "$1"' _ \
 diff -u "$work/stock.log" "$work/patched.log"
 if [[ "$mode" == "--certified" ]]; then
   lake env bash -c 'LEAN_PATH="$LCNF_OVERLAY:${LEAN_PATH:-}" lean tests/CertifiedDispatch.lean'
+  # Reuse the pinned caller body in a disposable overlay; leave scheduling unchanged.
+  caller=Lean/Compiler/LCNF/ExtractClosed
+  python3 scripts/make-context-probe.py "$prefix/src/lean/$caller.lean" "$work/src/$caller.lean"
+  for suffix in .olean .olean.private .olean.server .ilean .ir .ir.sig; do
+    rm -f -- "$work/lib/$caller$suffix"
+  done
+  lake env bash -c 'LEAN_PATH="$LCNF_OVERLAY:${LEAN_PATH:-}" lean --root="$1" -o "$2" "$3"' _ \
+    "$work/src" "$work/lib/$caller.olean" "$work/src/$caller.lean"
+  lake env bash -c 'LEAN_PATH="$LCNF_OVERLAY:${LEAN_PATH:-}" lean tests/CompilerContextEntry.lean'
 else
   lake env bash -c 'LEAN_PATH="$LCNF_OVERLAY:${LEAN_PATH:-}" lean tests/ProofVisibleWorker.lean'
 fi

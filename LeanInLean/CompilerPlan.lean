@@ -29,6 +29,56 @@ def returnTarget : Code .pure → Option FVarId
   | .return id => some id
   | _ => none
 
+private theorem decodeCode_binding_classified (code : Code .pure) (names scope : List FVarId)
+    (expr : LeanInLean.DeadLet.Expr) (decoded : decodeCode names scope code = some expr)
+    (d : LetDecl .pure) (member : d ∈ bindings code) :
+    (classify d.value).isSome = true := by
+  cases code with
+  | «let» head k =>
+    cases gate : (!isNatType head.type || scopeHas head.fvarId scope) with
+    | true => simp [decodeCode, gate] at decoded
+    | false =>
+      cases pos : position head.fvarId names with
+      | none => simp [decodeCode, gate, pos] at decoded
+      | some index =>
+        cases rhs : decodeValue names scope head.value with
+        | none => simp [decodeCode, gate, pos, rhs] at decoded
+        | some value =>
+          cases tail : decodeCode names (head.fvarId :: scope) k with
+          | none => simp [decodeCode, gate, pos, rhs, tail] at decoded
+          | some body =>
+            rcases List.mem_cons.mp member with rfl | h
+            · cases c : classify d.value with
+              | none => simp [decodeValue, c] at rhs
+              | some _ => rfl
+            · exact decodeCode_binding_classified k names (head.fvarId :: scope) body tail d h
+  | _ => simp [bindings] at member
+termination_by structural code
+
+/-- A retained zero-argument global other than Nat.zero excludes the body from
+the certified fragment. ExtractClosed can produce exactly this shape. -/
+theorem unsupported_of_nullary_global (code : Code .pure) (d : LetDecl .pure)
+    (member : d ∈ bindings code) (name : Name) (notZero : name ≠ ``Nat.zero)
+    (global : d.value = .const name [] #[]) : ¬ Supported code := by
+  rintro ⟨expr, pair⟩
+  have existsDec : ∃ names, decodeCode names [] code = some expr := by
+    cases ids : binderIds code with
+    | none => simp [decodePair, ids] at pair
+    | some names =>
+      cases ok : unique names with
+      | false => simp [decodePair, ids, ok] at pair
+      | true =>
+        cases dec : decodeCode names [] code with
+        | none => simp [decodePair, ids, ok, dec] at pair
+        | some out =>
+          simp [decodePair, ids, ok, dec] at pair
+          exact ⟨names, dec.trans (congrArg some pair)⟩
+  obtain ⟨names, decoded⟩ := existsDec
+  have admitted := decodeCode_binding_classified code names [] expr decoded d member
+  have different : (name == ``Nat.zero) = false :=
+    Bool.eq_false_iff.mpr (fun h => notZero (Name.beq_iff_eq.mp h))
+  simp [global, classify, different] at admitted
+
 private theorem produceCode_structure (input : Code .pure) (names scope : List FVarId)
     (out : Code .pure) (expr : LeanInLean.DeadLet.Expr)
     (produced : produceCode names scope input = some (out, expr)) :

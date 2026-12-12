@@ -59,6 +59,10 @@ traversal. The theorem characterizes the finite compiler action; it
 does not verify the full compiler's state machinery, lowering, or
 native code generation.
 
+See the [context-entry audit](compiler-context-entry.md) for the actual pure
+caller, its preceding compiler checkpoint, and the probe that observes
+fallback after a retained extracted global.
+
 ## Reproduce
 
 Using the pinned toolchain on GNU/Linux, run:
