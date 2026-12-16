@@ -1,11 +1,12 @@
 import Lean.Compiler.LCNF.Passes
 import LeanInLean.ScheduledElimDead
+import LeanInLean.ContextRegistration
 
 open Lean Lean.Compiler.LCNF
 open LeanInLean.CompilerPlan LeanInLean.ContextGuard
 
 private def observe (decl : Decl .pure) : CompilerM (Decl .pure) := do
-  let target := decl.name == `scheduledNatFixture
+  let target := decl.name == `scheduledNatFixture || decl.name == `scheduledConstructorFixture
   let state : CompilerM.State ← get
   if target then
     let .code body := decl.value | throwError "expected LCNF body in ordinary compilation"
@@ -16,6 +17,12 @@ private def observe (decl : Decl .pure) : CompilerM (Decl .pure) := do
     let .code output := result.value | throwError "missing optimized LCNF body"
     unless output == expected do throwError "scheduled pass did not return its proved plan"
     unless !plan.erase.isEmpty do throwError "fixture did not exercise dead-let removal"
+    let after : CompilerM.State ← get
+    unless checkContext after.lctx output do
+      throwError "the surviving lets do not match the actual post-pass context"
+    for erased in plan.erase do
+      unless (after.lctx.letDeclsPure[erased.fvarId]?).isNone do
+        throwError "a removed let still has a context entry"
     logInfo m!"Scheduled certified Nat: {List.length (bindings body)} input lets, {List.length (bindings output)} retained"
     return result
   if decl.name == `scheduledNotationFixture then
@@ -30,8 +37,17 @@ private def observe (decl : Decl .pure) : CompilerM (Decl .pure) := do
   LeanInLean.ScheduledElimDead.run decl
 
 @[cpass] meta def installScheduledContextTest : PassInstaller :=
-  PassInstaller.installAfter .base `init fun _ =>
-    { Pass.mkPerDeclaration `leanInLeanCertified .base observe with shouldAlwaysRunCheck := true }
+  { phase := .base
+    install := fun passes => do
+      let installed ← LeanInLean.ScheduledElimDead.installAfterInit.install passes
+      let some i := installed.findIdx? (·.name == `leanInLeanCertified)
+        | throwError "public installer omitted the certified pass"
+      let some previous := installed[i - 1]? | throwError "missing predecessor"
+      unless i > 0 && previous.name == `init do
+        throwError "the certified pass is not immediately after init"
+      return installed.modify i fun p =>
+        { Pass.mkPerDeclaration p.name .base observe p.occurrence with
+          shouldAlwaysRunCheck := p.shouldAlwaysRunCheck } }
 
 /-- info: Scheduled certified Nat: 5 input lets, 3 retained -/
 #guard_msgs in
@@ -39,6 +55,17 @@ def scheduledNatFixture : Nat :=
   let _unused := nat_lit 17
   let kept := nat_lit 41
   Nat.succ kept
+
+/-- info: Scheduled certified Nat: 6 input lets, 4 retained -/
+#guard_msgs in
+def scheduledConstructorFixture : Nat :=
+  let start := Nat.zero
+  let _unused := Nat.succ start
+  Nat.succ (Nat.succ start)
+
+/-- info: 2 -/
+#guard_msgs in
+#eval scheduledConstructorFixture
 
 /-- info: Scheduled OfNat control: rejected without changing the body -/
 #guard_msgs in
@@ -86,3 +113,5 @@ run_meta do
 #print axioms LeanInLean.ContextGuard.guardedPlan_domain
 #print axioms LeanInLean.ScheduledElimDead.runWithContext_admitted
 #print axioms LeanInLean.ScheduledElimDead.runWithContext_rejected
+
+#print axioms LeanInLean.ContextRegistration.guardedPlan_of_registered_bindings

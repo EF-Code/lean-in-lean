@@ -87,3 +87,25 @@ this plan exactly when that declaration is present verbatim in the context.
 Neither theorem verifies the simplifier or proves that it normalizes every
 ordinary numeral expression. Run `lake env lean tests/PostSimpNumeral.lean`
 after `lake build`, or use the full certified overlay check.
+
+## Native registration invariant and constructor-only witness
+
+[ContextRegistration](../LeanInLean/ContextRegistration.lean) proves the
+lookup effect of Lean's actual `LCtx.addLetDecl`, the write used by
+`CompilerM.mkLetDecl`. A fresh write supplies the exact new binding and
+preserves the continuation's context. For every supported body, its binder
+identifiers are distinct; registering the body's exact declarations using
+those native writes therefore admits it, regardless of the prior context.
+This verifies a sufficient registration trace, not that every earlier
+compiler pass produces that trace or preserves the invariant.
+
+The [scheduled test](../tests/ScheduledContext.lean) now checks the public
+installer's placement and adds a source definition using only `Nat.zero`
+and `Nat.succ`, with no `nat_lit`, source numerals or injected LCNF. The
+ordinary driver reaches the certified pass immediately after `init` and
+reduces six lets to four. It checks that erased identifiers are absent
+from the actual compiler context and that surviving declarations still
+match exactly. The compiled definition evaluates to 2. This demonstrates
+nontrivial elimination in the opt-in schedule, not an improvement to the
+final code produced by stock Lean. Ordinary numeral notation still reaches
+the later checkpoint with an identity plan in the existing regression.
