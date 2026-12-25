@@ -245,4 +245,101 @@ theorem guarded_literal_normal_form (ctx : LCtx) (id : FVarId) (binder : Name) (
       exact lookup
     simp [guardedPlan, checkContext_complete _ _ supported ctxOk, built]
 
+/-- Verify exact parameter records rather than relying on the generic
+expression BEq instance; the accepted type is the literal Nat constant. -/
+def exactParam (expected observed : Param .pure) : Bool :=
+  isNatType expected.type && isNatType observed.type &&
+    decide (expected.fvarId.name = observed.fvarId.name) &&
+    decide (expected.binderName = observed.binderName) &&
+    decide (expected.borrow = observed.borrow)
+
+theorem exactParam_sound (expected observed : Param .pure)
+    (checked : exactParam expected observed = true) : expected = observed := by
+  rcases expected with ⟨ei, eb, et, er⟩
+  rcases observed with ⟨oi, ob, ot, orr⟩
+  cases ei; cases oi
+  cases et <;> cases ot <;> simp [exactParam, isNatType] at checked
+  rename_i en el on ol
+  cases el <;> cases ol <;> simp at checked
+  simp_all
+
+def ParamsRealize (ctx : LCtx) (params : Array (Param .pure)) : Prop :=
+  ∀ p ∈ params.toList, ctx.paramsPure[p.fvarId]? = some p
+
+def checkParams (ctx : LCtx) (params : Array (Param .pure)) : Bool :=
+  params.toList.all fun p =>
+    match ctx.paramsPure[p.fvarId]? with
+    | some observed => exactParam p observed
+    | none => false
+
+theorem checkParams_sound (ctx : LCtx) (params : Array (Param .pure))
+    (checked : checkParams ctx params = true) : ParamsRealize ctx params := by
+  intro p hp
+  have ok := List.all_eq_true.mp checked p hp
+  cases lookup : ctx.paramsPure[p.fvarId]? with
+  | none => simp [lookup] at ok
+  | some observed =>
+    have same := exactParam_sound p observed (by simpa [lookup] using ok)
+    exact congrArg some same.symm
+
+theorem checkParams_complete (ctx : LCtx) (params : Array (Param .pure))
+    (typed : params.all (fun p => isNatType p.type) = true)
+    (realized : ParamsRealize ctx params) : checkParams ctx params = true := by
+  apply List.all_eq_true.mpr
+  intro p hp
+  have tl : params.toList.all (fun p => isNatType p.type) = true := by simpa using typed
+  have ty : isNatType p.type = true := List.all_eq_true.mp tl p hp
+  rw [realized p hp]
+  simp [exactParam, ty]
+
+theorem checkOpenContext_complete (ctx : LCtx) (params : Array (Param .pure))
+    (body : Code .pure) (supported : OpenSupported params body)
+    (realized : ContextRealizes ctx body) : checkContext ctx body = true := by
+  apply List.all_eq_true.mpr
+  intro d hd
+  have ⟨typed, admitted⟩ := openSupported_binding_admitted params body supported d hd
+  have recognized := declKey_complete d typed admitted
+  rw [realized d hd]
+  cases h : declKey d <;> simp [exactDecl, h] at *
+
+def guardedOpenPlan (ctx : LCtx) (params : Array (Param .pure)) (body : Code .pure) :
+    Option Plan :=
+  if checkParams ctx params && checkContext ctx body then buildOpen params body else none
+
+theorem guardedOpenPlan_sound (ctx : LCtx) (params : Array (Param .pure))
+    (body : Code .pure) (plan : Plan) (admitted : guardedOpenPlan ctx params body = some plan) :
+    buildOpen params body = some plan ∧
+      ParamsRealize ctx params ∧ ContextRealizes ctx body ∧
+      ParamsRealize (plan.applyContext ctx) params ∧
+      ContextRealizes (plan.applyContext ctx) plan.output ∧
+      (∀ env, ∃ n, evalNative env body = some n ∧ evalNative env plan.output = some n) := by
+  cases hp : checkParams ctx params <;> cases hc : checkContext ctx body <;>
+    simp [guardedOpenPlan, hp, hc] at admitted
+  have built : buildOpen params body = some plan := admitted
+  have exactParams := checkParams_sound ctx params hp
+  have exactInput := checkContext_sound ctx body hc
+  refine ⟨built, exactParams, exactInput, ?_, buildOpen_context_realizes params body plan ctx built exactInput,
+    (buildOpen_sound params body plan built).2⟩
+  intro p hm
+  change (eraseContext ctx plan.erase).paramsPure[p.fvarId]? = some p
+  rw [(eraseContext_other_tables ctx plan.erase).1]
+  exact exactParams p hm
+
+theorem guardedOpenPlan_domain (ctx : LCtx) (params : Array (Param .pure))
+    (body : Code .pure) :
+    (guardedOpenPlan ctx params body).isSome = true ↔
+      OpenSupported params body ∧ ParamsRealize ctx params ∧ ContextRealizes ctx body := by
+  constructor
+  · intro accepted
+    cases h : guardedOpenPlan ctx params body with
+    | none => simp [h] at accepted
+    | some plan =>
+      obtain ⟨built, p, c, _, _, _⟩ := guardedOpenPlan_sound ctx params body plan h
+      exact ⟨(buildOpen_domain params body).mp (by simp [built]), p, c⟩
+  · rintro ⟨supported, p, c⟩
+    have typed := (openSupported_decodes params body supported).1
+    simp [guardedOpenPlan, checkParams_complete ctx params typed p,
+      checkOpenContext_complete ctx params body supported c,
+      (buildOpen_domain params body).mpr supported]
+
 end LeanInLean.ContextGuard

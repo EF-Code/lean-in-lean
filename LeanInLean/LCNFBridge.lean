@@ -680,4 +680,120 @@ theorem produceAccepted_preserves (input : Code .pure) (env : NativeEnv)
   obtain ⟨n, before, after⟩ := checkPassResult_native input out env accepted
   exact ⟨out, n, produced, accepted, before, after⟩
 
+/-! Parameterized bodies use the same numbering and scope on both sides.
+Parameters are immutable and are never included in the dead-let traversal. -/
+
+def parameterIds (params : Array (Param .pure)) : List FVarId :=
+  params.toList.map (·.fvarId)
+
+def openNames (params : Array (Param .pure)) (input : Code .pure) :
+    Option (List FVarId) := do
+  let locals ← binderIds input
+  let names := parameterIds params ++ locals
+  if params.all (fun p => isNatType p.type) && unique names then some names
+  else none
+
+def decodeOpenPair (params : Array (Param .pure)) (input output : Code .pure) :
+    Option (DeadLet.Expr × DeadLet.Expr) := do
+  let names ← openNames params input
+  let a ← decodeCode names (parameterIds params) input
+  let b ← decodeCode names (parameterIds params) output
+  return (a, b)
+
+def checkOpenResult (params : Array (Param .pure)) (input output : Code .pure) : Bool :=
+  match decodeOpenPair params input output with
+  | some (a, b) => decide (b = elimDead a)
+  | none => false
+
+theorem checkOpenResult_sound (params : Array (Param .pure)) (input output : Code .pure)
+    (accepted : checkOpenResult params input output = true) :
+    ∃ a b, decodeOpenPair params input output = some (a, b) ∧
+      (∀ env, eval b env = eval a env) ∧ LiveNormal b ∧ elimDead b = b := by
+  cases h : decodeOpenPair params input output with
+  | none => simp [checkOpenResult, h] at accepted
+  | some pair =>
+    rcases pair with ⟨a, b⟩
+    have eq : b = elimDead a := by simpa [checkOpenResult, h] using accepted
+    subst b
+    exact ⟨a, elimDead a, rfl, elimDead_correct a, elimDead_normal a, elimDead_idempotent a⟩
+
+theorem openSupported_decodes (params : Array (Param .pure)) (input : Code .pure)
+    (supported : ∃ expr, decodeOpenPair params input input = some (expr, expr)) :
+    (params.all (fun p => isNatType p.type) = true) ∧
+      ∃ names e, decodeCode names (parameterIds params) input = some e := by
+  obtain ⟨expr, pair⟩ := supported
+  unfold decodeOpenPair at pair
+  cases hn : openNames params input with
+  | none => simp [hn] at pair
+  | some names =>
+    have typed : params.all (fun p => isNatType p.type) = true := by
+      unfold openNames at hn
+      cases ids : binderIds input <;> simp [ids] at hn
+      simpa using hn.1.1
+    cases hd : decodeCode names (parameterIds params) input with
+    | none => simp [hn, hd] at pair
+    | some e => exact ⟨typed, names, e, hd⟩
+
+/-- Arbitrary parameter assignments, not a sampled set of concrete arguments. -/
+theorem checkOpenResult_native (params : Array (Param .pure))
+    (input output : Code .pure) (env : NativeEnv)
+    (accepted : checkOpenResult params input output = true) :
+    ∃ n, evalNative env input = some n ∧ evalNative env output = some n := by
+  obtain ⟨a, b, hPair, agrees, _, _⟩ := checkOpenResult_sound params input output accepted
+  unfold decodeOpenPair at hPair
+  cases hNames : openNames params input <;> simp [hNames] at hPair
+  rename_i names
+  cases ha : decodeCode names (parameterIds params) input <;>
+    cases hb : decodeCode names (parameterIds params) output <;> simp [ha, hb] at hPair
+  obtain ⟨rfl, rfl⟩ := hPair
+  let model : DeadLet.Env := fun i => (names[i]?.map env).getD 0
+  refine ⟨eval _ model, decodeCode_correct input (agree_init names env) ha, ?_⟩
+  rw [decodeCode_correct output (agree_init names env) hb, agrees model]
+
+def OpenSupported (params : Array (Param .pure)) (input : Code .pure) : Prop :=
+  ∃ expr, decodeOpenPair params input input = some (expr, expr)
+
+def produceOpen (params : Array (Param .pure)) (input : Code .pure) :
+    Option (Code .pure) := do
+  let names ← openNames params input
+  return (← produceCode names (parameterIds params) input).1
+
+theorem produceOpen_complete (params : Array (Param .pure)) (input : Code .pure)
+    (supported : OpenSupported params input) :
+    ∃ out, produceOpen params input = some out ∧ checkOpenResult params input out = true := by
+  obtain ⟨expr, hPair⟩ := supported
+  unfold decodeOpenPair at hPair
+  cases hNames : openNames params input <;> simp [hNames] at hPair
+  rename_i names
+  cases hDec : decodeCode names (parameterIds params) input <;> simp [hDec] at hPair
+  subst expr
+  obtain ⟨out, built, decoded⟩ := produceCode_complete input hDec
+  exact ⟨out, by simp [produceOpen, hNames, built],
+    by simp [checkOpenResult, decodeOpenPair, hNames, hDec, decoded]⟩
+
+theorem produceOpen_domain (params : Array (Param .pure)) (input : Code .pure) :
+    (produceOpen params input).isSome = true ↔ OpenSupported params input := by
+  constructor
+  · intro built
+    cases hNames : openNames params input with
+    | none => simp [produceOpen, hNames] at built
+    | some names =>
+      have inner : (produceCode names (parameterIds params) input).isSome = true := by
+        cases done : produceCode names (parameterIds params) input <;>
+          simp [produceOpen, hNames, done] at *
+      have dom := produceCode_input input names (parameterIds params) inner
+      cases dec : decodeCode names (parameterIds params) input <;> simp [dec] at dom
+      rename_i expr
+      exact ⟨expr, by simp [decodeOpenPair, hNames, dec]⟩
+  · intro h
+    obtain ⟨out, built, _⟩ := produceOpen_complete params input h
+    simp [built]
+
+theorem produceOpen_preserves (params : Array (Param .pure)) (input : Code .pure)
+    (supported : OpenSupported params input) :
+    ∃ out, produceOpen params input = some out ∧ checkOpenResult params input out = true ∧
+      ∀ env, ∃ n, evalNative env input = some n ∧ evalNative env out = some n := by
+  obtain ⟨out, built, checked⟩ := produceOpen_complete params input supported
+  exact ⟨out, built, checked, fun env => checkOpenResult_native params input out env checked⟩
+
 end LeanInLean.LCNFBridge

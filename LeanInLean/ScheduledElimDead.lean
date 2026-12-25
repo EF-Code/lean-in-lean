@@ -56,4 +56,45 @@ lowering rule or change to the admitted fragment is installed here. -/
 def installAfterFirstSimp : PassInstaller :=
   PassInstaller.installAfter .base `simp (fun _ => pass) (occurrence := 0)
 
+/-- Separate opt-in parameterized dispatcher. Existing closed route and
+the stock compiler schedule remain unchanged. -/
+def runOpenWithContext (decl : Decl .pure) (ctx : LCtx) : CompilerM (Decl .pure) :=
+  match decl.value with
+  | .code body =>
+    match guardedOpenPlan ctx decl.params body with
+    | some plan => do
+      modifyLCtx plan.applyContext
+      pure { decl with value := .code plan.output }
+    | none => pure decl
+  | .extern _ => pure decl
+
+theorem runOpenWithContext_admitted (decl : Decl .pure) (body : Code .pure)
+    (ctx : LCtx) (plan : Plan) (code : decl.value = .code body)
+    (admitted : guardedOpenPlan ctx decl.params body = some plan) :
+    ParamsRealize (plan.applyContext ctx) decl.params ∧
+      ContextRealizes (plan.applyContext ctx) plan.output ∧
+      (∀ env, ∃ n, LeanInLean.LCNFBridge.evalNative env body = some n ∧
+        LeanInLean.LCNFBridge.evalNative env plan.output = some n) ∧
+      runOpenWithContext decl ctx = (do
+        modifyLCtx plan.applyContext
+        pure { decl with value := .code plan.output }) := by
+  obtain ⟨_, _, _, params, lets, preserves⟩ := guardedOpenPlan_sound ctx decl.params body plan admitted
+  exact ⟨params, lets, preserves, by simp [runOpenWithContext, code, admitted]⟩
+
+theorem runOpenWithContext_rejected (decl : Decl .pure) (body : Code .pure)
+    (ctx : LCtx) (code : decl.value = .code body)
+    (rejected : guardedOpenPlan ctx decl.params body = none) :
+    runOpenWithContext decl ctx = pure decl := by
+  simp [runOpenWithContext, code, rejected]
+
+def runOpen (decl : Decl .pure) : CompilerM (Decl .pure) := do
+  let state : CompilerM.State ← get
+  runOpenWithContext decl state.lctx
+
+def openPass : Pass :=
+  { Pass.mkPerDeclaration `leanInLeanCertifiedOpen .base runOpen with shouldAlwaysRunCheck := true }
+
+def installOpenAfterInit : PassInstaller :=
+  PassInstaller.installAfter .base `init fun _ => openPass
+
 end LeanInLean.ScheduledElimDead

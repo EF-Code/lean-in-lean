@@ -362,4 +362,77 @@ theorem build_return_binding (input : Code .pure) (plan : Plan)
     subst id
     exact ⟨d, hd, shape.2.1.symm.trans ht, rfl⟩
 
+theorem openSupported_binding_admitted (params : Array (Param .pure))
+    (code : Code .pure) (supported : OpenSupported params code)
+    (d : LetDecl .pure) (member : d ∈ bindings code) :
+    isNatType d.type = true ∧ (classify d.value).isSome = true := by
+  obtain ⟨_, names, expr, hd⟩ := openSupported_decodes params code supported
+  exact decodeCode_binding_admitted code names (parameterIds params) expr hd d member
+
+/-- A parameterized plan edits only the let table; the parameter array is
+not an input to the erasure calculation and is never rewritten. -/
+def buildOpen (params : Array (Param .pure)) (input : Code .pure) : Option Plan :=
+  (produceOpen params input).map (planFor input)
+
+theorem buildOpen_domain (params : Array (Param .pure)) (input : Code .pure) :
+    (buildOpen params input).isSome = true ↔ OpenSupported params input := by
+  rw [← produceOpen_domain]
+  cases h : produceOpen params input <;> simp [buildOpen, h]
+
+theorem buildOpen_structure (params : Array (Param .pure)) (input : Code .pure)
+    (plan : Plan) (planned : buildOpen params input = some plan) :
+    (bindings plan.output).Sublist (bindings input) ∧
+      returnTarget plan.output = returnTarget input ∧ (returnTarget input).isSome = true := by
+  cases hn : openNames params input with
+  | none => simp [buildOpen, produceOpen, hn] at planned
+  | some names =>
+    cases done : produceCode names (parameterIds params) input with
+    | none => simp [buildOpen, produceOpen, hn, done] at planned
+    | some res =>
+      obtain ⟨out, expr⟩ := res
+      simp [buildOpen, produceOpen, hn, done] at planned
+      subst plan
+      exact produceCode_structure input names (parameterIds params) out expr done
+
+theorem buildOpen_sound (params : Array (Param .pure)) (input : Code .pure)
+    (plan : Plan) (planned : buildOpen params input = some plan) :
+    checkOpenResult params input plan.output = true ∧
+      ∀ env, ∃ n, evalNative env input = some n ∧ evalNative env plan.output = some n := by
+  have dom : (buildOpen params input).isSome = true := by simp [planned]
+  obtain ⟨out, produced, checked, preserves⟩ :=
+    produceOpen_preserves params input ((buildOpen_domain params input).mp dom)
+  have same : planFor input out = plan := by simpa [buildOpen, produced] using planned
+  subst plan
+  exact ⟨checked, preserves⟩
+
+theorem buildOpen_erase_spec (params : Array (Param .pure)) (input : Code .pure)
+    (plan : Plan) (d : LetDecl .pure) (planned : buildOpen params input = some plan) :
+    d ∈ plan.erase ↔ d ∈ bindings input ∧
+      ((bindings plan.output).map (·.fvarId)).contains d.fvarId = false := by
+  cases produced : produceOpen params input with
+  | none => simp [buildOpen, produced] at planned
+  | some out =>
+    simp [buildOpen, produced] at planned
+    subst plan
+    simp [planFor, List.mem_filter]
+
+theorem buildOpen_context_realizes (params : Array (Param .pure)) (input : Code .pure)
+    (plan : Plan) (ctx : LCtx) (planned : buildOpen params input = some plan)
+    (realized : ContextRealizes ctx input) :
+    ContextRealizes (plan.applyContext ctx) plan.output := by
+  intro d hd
+  have memIn := (buildOpen_structure params input plan planned).1.subset hd
+  have kept : ((bindings plan.output).map (·.fvarId)).contains d.fvarId = true :=
+    List.contains_iff_mem.mpr (List.mem_map_of_mem hd)
+  have notErased : (plan.erase.map (·.fvarId)).contains d.fvarId = false := by
+    cases h : (plan.erase.map (·.fvarId)).contains d.fvarId with
+    | false => rfl
+    | true =>
+      obtain ⟨erased, he, same⟩ := List.mem_map.mp (List.contains_iff_mem.mp h)
+      have absent := ((buildOpen_erase_spec params input plan erased planned).mp he).2
+      rw [same, kept] at absent
+      contradiction
+  rw [Plan.applyContext, eraseContext_lookup]
+  rw [notErased]; exact realized d memIn
+
 end LeanInLean.CompilerPlan

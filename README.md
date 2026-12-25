@@ -55,3 +55,10 @@ lake env lean LeanInLean/PassTests.lean
 # Optional: exercise the certified compiler overlay.
 bash scripts/check-proof-visible.sh --certified
 ```
+
+### Parameterized certified fragment (research)
+
+An independent opt-in early pure pass now supports straight-line functions with
+Nat parameters, proving semantic preservation for every assignment and checking
+exact parameter and let records. See [parameterized fragment](docs/parameterized-fragment.md)
+and the [validation log](docs/parameterized-validation.log).

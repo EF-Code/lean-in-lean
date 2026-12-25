@@ -37,6 +37,8 @@ lake env lean --root="$work/src" -o "$work/lib/$module.olean" "$work/src/$module
 
 lake env lean LeanInLean/PassTests.lean | tee "$work/stock.log"
 lake env lean tests/ArithmeticCertificates.lean
+lake env lean tests/OpenCertificates.lean
+lake env lean tests/OpenGraphTests.lean
 
 # Unlike the dispatcher, this public wrapper has no symbol in the stock
 # toolchain. Calling it ensures the tests execute the patched worker.
