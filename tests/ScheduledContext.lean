@@ -6,7 +6,8 @@ open Lean Lean.Compiler.LCNF
 open LeanInLean.CompilerPlan LeanInLean.ContextGuard
 
 private def observe (decl : Decl .pure) : CompilerM (Decl .pure) := do
-  let target := decl.name == `scheduledNatFixture || decl.name == `scheduledConstructorFixture
+  let target := decl.name == `scheduledNatFixture || decl.name == `scheduledConstructorFixture ||
+    decl.name == `scheduledArithmeticFixture
   let state : CompilerM.State ← get
   if target then
     let .code body := decl.value | throwError "expected LCNF body in ordinary compilation"
@@ -62,6 +63,21 @@ def scheduledConstructorFixture : Nat :=
   let start := Nat.zero
   let _unused := Nat.succ start
   Nat.succ (Nat.succ start)
+
+/-- info: Scheduled certified Nat: 13 input lets, 11 retained -/
+#guard_msgs in
+def scheduledArithmeticFixture : Nat :=
+  let a := nat_lit 7
+  let b := nat_lit 3
+  let _unused := Nat.mul a a
+  let product := Nat.mul a b
+  let delta := Nat.sub product a
+  let quotient := Nat.div delta b
+  Nat.mod quotient b
+
+/-- info: 1 -/
+#guard_msgs in
+#eval scheduledArithmeticFixture
 
 /-- info: 2 -/
 #guard_msgs in

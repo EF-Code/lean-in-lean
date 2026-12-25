@@ -8,6 +8,12 @@ which studies the proof-checking kernel.
 
 ## Current results
 
+- [Certified arithmetic fragment](docs/arithmetic-fragment.md): extends the
+  checker and total producer to multiplication, truncated subtraction,
+  division, and modulo, including zero divisors. The decoded output is
+  proved to be dead-let normal and model optimization is idempotent.
+  The stock and certified overlay pass agree on 1,584 native fixtures.
+
 - [Dead-let soundness](LeanInLean/DeadLet.lean): removing unused let
   bindings preserves evaluation in a small, total language with lexical
   shadowing.

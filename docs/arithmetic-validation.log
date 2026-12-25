@@ -1,0 +1,48 @@
+<overlay>/src/Lean/Compiler/LCNF/ElimDead.lean: OK
+patching file src/Lean/Compiler/LCNF/ElimDead.lean
+patching file src/Lean/Compiler/LCNF/ElimDead.lean
+Build completed successfully (16 jobs).
+ElimDead: 256 constructed LCNF fixtures accepted
+ElimDead: 512 generated dependency graphs accepted (6023 bindings removed)
+ElimDead: 10 negative controls rejected
+Producer: 6 malformed or unsupported inputs rejected
+ElimDead: 16 Lean expressions lowered by upstream toLCNF and accepted
+ElimDead: 256 new binary-arithmetic boundary cases accepted
+Arithmetic negative controls: six rejected
+ElimDead: 32 lowered arithmetic expressions accepted
+ElimDead: 512 mixed arithmetic graphs matched independent dependency oracle (5646 bindings removed)
+Producer: matched the decoded upstream result on 1584 inputs
+'LeanInLean.DeadLet.elimDead_correct' depends on axioms: [propext]
+'LeanInLean.DeadLet.elimDead_normal' does not depend on any axioms
+'LeanInLean.DeadLet.elimDead_idempotent' depends on axioms: [propext]
+'LeanInLean.LCNFBridge.checkPassResult_normal_form' depends on axioms: [propext]
+'LeanInLean.LCNFBridge.produceAccepted_preserves' depends on axioms: [propext, Quot.sound]
+'LeanInLean.CompilerPlan.build_sound' depends on axioms: [propext, Quot.sound]
+'LeanInLean.ContextGuard.guardedPlan_domain' depends on axioms: [propext, Classical.choice, Quot.sound]
+ElimDead: 256 constructed LCNF fixtures accepted
+ElimDead: 512 generated dependency graphs accepted (6023 bindings removed)
+ElimDead: 10 negative controls rejected
+Producer: 6 malformed or unsupported inputs rejected
+ElimDead: 16 Lean expressions lowered by upstream toLCNF and accepted
+ElimDead: 256 new binary-arithmetic boundary cases accepted
+Arithmetic negative controls: six rejected
+ElimDead: 32 lowered arithmetic expressions accepted
+ElimDead: 512 mixed arithmetic graphs matched independent dependency oracle (5646 bindings removed)
+Producer: matched the decoded upstream result on 1584 inputs
+Certified dispatcher: checked output, exact erasures, preserved context, and open-body fallback
+'Lean.Compiler.LCNF.Decl.elimDeadVars_accepts_supported' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Lean.Compiler.LCNF.Decl.elimDeadVars_preserves_supported' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Lean.Compiler.LCNF.Decl.elimDeadVars_context_supported' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LeanInLean.CompilerPlan.eraseContext_other_tables' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Lean.Compiler.LCNF.Decl.elimDeadVars_coherent_supported' depends on axioms: [propext, Classical.choice, Quot.sound]
+Compiler context: mono prefix checked; large Nat extraction supplied matching entries and selected fallback; small Nat did not invoke pure ElimDead
+'LeanInLean.CompilerPlan.unsupported_of_nullary_global' depends on axioms: [propext, Quot.sound]
+Scheduled context guards: exact entry accepted; mismatched and missing entries left unchanged
+'LeanInLean.ContextGuard.guardedPlan_domain' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LeanInLean.ScheduledElimDead.runWithContext_admitted' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LeanInLean.ScheduledElimDead.runWithContext_rejected' depends on axioms: [propext, Classical.choice, Quot.sound]
+'LeanInLean.ContextRegistration.guardedPlan_of_registered_bindings' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+'LeanInLean.CompilerPlan.build_literal_normal_form' depends on axioms: [propext, Quot.sound]
+'LeanInLean.ContextGuard.guarded_literal_normal_form' depends on axioms: [propext, Classical.choice, Quot.sound]

@@ -72,7 +72,7 @@ bash scripts/check-proof-visible.sh --certified
 ```
 
 The script builds the proof library, applies both patches to a
-disposable overlay, and runs 784 inputs through the actual certified
+disposable overlay, and runs 1,584 inputs through the actual certified
 branch using its fresh compiled symbol. Each input must select the
 proved route, the returned code must equal the plan, and the existing
 checker and semantics tests must pass. The imported proofs and a direct

@@ -48,6 +48,10 @@ inductive NatRhs where
   | alias (x : FVarId)
   | succ (x : FVarId)
   | add (a b : FVarId)
+  | mul (a b : FVarId)
+  | sub (a b : FVarId)
+  | div (a b : FVarId)
+  | mod (a b : FVarId)
 
 /-- Syntactic whitelist shared by the decoder and the native semantics. -/
 def classify : LetValue .pure → Option NatRhs
@@ -59,7 +63,13 @@ def classify : LetValue .pure → Option NatRhs
       match args.toList with
       | [] => if fn == ``Nat.zero then some (.literal 0) else none
       | [.fvar x] => if fn == ``Nat.succ then some (.succ x) else none
-      | [.fvar a, .fvar b] => if fn == ``Nat.add then some (.add a b) else none
+      | [.fvar a, .fvar b] =>
+        if fn == ``Nat.add then some (.add a b)
+        else if fn == ``Nat.mul then some (.mul a b)
+        else if fn == ``Nat.sub then some (.sub a b)
+        else if fn == ``Nat.div then some (.div a b)
+        else if fn == ``Nat.mod then some (.mod a b)
+        else none
       | _ => none
   | _ => none
 
@@ -68,6 +78,10 @@ def decodeRhs (names scope : List FVarId) : NatRhs → Option DeadLet.Expr
   | .alias x => readVar names scope x
   | .succ x => do return .add (← readVar names scope x) (.lit 1)
   | .add a b => do return .add (← readVar names scope a) (← readVar names scope b)
+  | .mul a b => do return .mul (← readVar names scope a) (← readVar names scope b)
+  | .sub a b => do return .sub (← readVar names scope a) (← readVar names scope b)
+  | .div a b => do return .div (← readVar names scope a) (← readVar names scope b)
+  | .mod a b => do return .mod (← readVar names scope a) (← readVar names scope b)
 
 def decodeValue (names scope : List FVarId) (value : LetValue .pure) :
     Option DeadLet.Expr :=
@@ -118,6 +132,21 @@ theorem checkPassResult_sound (input output : Code .pure)
     have eq : b = elimDead a := by simpa [checkPassResult, h] using accepted
     exact ⟨a, b, rfl, fun env => eq.symm ▸ elimDead_correct a env⟩
 
+/-- Validation also certifies that the decoded output contains no dead
+let at any nesting depth, and optimizing that model again is an identity. -/
+theorem checkPassResult_normal_form (input output : Code .pure)
+    (accepted : checkPassResult input output = true) :
+    ∃ a b, decodePair input output = some (a, b) ∧
+      LiveNormal b ∧ elimDead b = b := by
+  cases h : decodePair input output with
+  | none => simp [checkPassResult, h] at accepted
+  | some pair =>
+    rcases pair with ⟨a, b⟩
+    have eq : b = elimDead a := by simpa [checkPassResult, h] using accepted
+    subst b
+    exact ⟨a, elimDead a, rfl, elimDead_normal a, elimDead_idempotent a⟩
+
+
 /-- Native environments are keyed by Lean's own free-variable identifiers. -/
 abbrev NativeEnv := FVarId → Nat
 
@@ -129,6 +158,10 @@ def evalRhs (env : NativeEnv) : NatRhs → Nat
   | .alias x => env x
   | .succ x => Nat.succ (env x)
   | .add a b => env a + env b
+  | .mul a b => env a * env b
+  | .sub a b => env a - env b
+  | .div a b => env a / env b
+  | .mod a b => env a % env b
 
 /-- A direct evaluator for the selected native instructions. It does not
 renumber variables, call the decoder, or invoke the model's evaluator.
@@ -218,6 +251,26 @@ private theorem decodeRhs_correct {names scope : List FVarId}
       subst expr
       simp [eval, evalRhs, readVar_correct agree hx, Nat.succ_eq_add_one]
   | add x y =>
+    cases hx : readVar names scope x <;> cases hy : readVar names scope y <;>
+      simp [decodeRhs, hx, hy] at h
+    subst expr
+    simp [eval, evalRhs, readVar_correct agree hx, readVar_correct agree hy]
+  | mul x y =>
+    cases hx : readVar names scope x <;> cases hy : readVar names scope y <;>
+      simp [decodeRhs, hx, hy] at h
+    subst expr
+    simp [eval, evalRhs, readVar_correct agree hx, readVar_correct agree hy]
+  | sub x y =>
+    cases hx : readVar names scope x <;> cases hy : readVar names scope y <;>
+      simp [decodeRhs, hx, hy] at h
+    subst expr
+    simp [eval, evalRhs, readVar_correct agree hx, readVar_correct agree hy]
+  | div x y =>
+    cases hx : readVar names scope x <;> cases hy : readVar names scope y <;>
+      simp [decodeRhs, hx, hy] at h
+    subst expr
+    simp [eval, evalRhs, readVar_correct agree hx, readVar_correct agree hy]
+  | mod x y =>
     cases hx : readVar names scope x <;> cases hy : readVar names scope y <;>
       simp [decodeRhs, hx, hy] at h
     subst expr
@@ -346,6 +399,34 @@ private theorem decodeRhs_drop {names old new : List FVarId} {gone : FVarId}
     have ra := readVar_drop drop posGone ha (fun hFree => unused (Or.inl hFree))
     have rb := readVar_drop drop posGone hb (fun hFree => unused (Or.inr hFree))
     simp [decodeRhs, ra, rb]
+  | mul id jd =>
+    cases ha : readVar names old id <;> cases hb : readVar names old jd <;>
+      simp [decodeRhs, ha, hb] at h
+    subst expr
+    have ra := readVar_drop drop posGone ha (fun hFree => unused (Or.inl hFree))
+    have rb := readVar_drop drop posGone hb (fun hFree => unused (Or.inr hFree))
+    simp [decodeRhs, ra, rb]
+  | sub id jd =>
+    cases ha : readVar names old id <;> cases hb : readVar names old jd <;>
+      simp [decodeRhs, ha, hb] at h
+    subst expr
+    have ra := readVar_drop drop posGone ha (fun hFree => unused (Or.inl hFree))
+    have rb := readVar_drop drop posGone hb (fun hFree => unused (Or.inr hFree))
+    simp [decodeRhs, ra, rb]
+  | div id jd =>
+    cases ha : readVar names old id <;> cases hb : readVar names old jd <;>
+      simp [decodeRhs, ha, hb] at h
+    subst expr
+    have ra := readVar_drop drop posGone ha (fun hFree => unused (Or.inl hFree))
+    have rb := readVar_drop drop posGone hb (fun hFree => unused (Or.inr hFree))
+    simp [decodeRhs, ra, rb]
+  | mod id jd =>
+    cases ha : readVar names old id <;> cases hb : readVar names old jd <;>
+      simp [decodeRhs, ha, hb] at h
+    subst expr
+    have ra := readVar_drop drop posGone ha (fun hFree => unused (Or.inl hFree))
+    have rb := readVar_drop drop posGone hb (fun hFree => unused (Or.inr hFree))
+    simp [decodeRhs, ra, rb]
 
 private theorem decodeValue_drop {names old new : List FVarId} {gone : FVarId}
     {n : Nat} {rhs : LetValue .pure} {expr : DeadLet.Expr}
@@ -428,6 +509,26 @@ private theorem decodeRhs_fixed {names scope : List FVarId} {rhs : NatRhs}
     subst expr
     simp [elimDead, readVar_fixed e]
   | add id jd =>
+    cases ha : readVar names scope id <;> cases hb : readVar names scope jd <;>
+      simp [decodeRhs, ha, hb] at h
+    subst expr
+    simp [elimDead, readVar_fixed ha, readVar_fixed hb]
+  | mul id jd =>
+    cases ha : readVar names scope id <;> cases hb : readVar names scope jd <;>
+      simp [decodeRhs, ha, hb] at h
+    subst expr
+    simp [elimDead, readVar_fixed ha, readVar_fixed hb]
+  | sub id jd =>
+    cases ha : readVar names scope id <;> cases hb : readVar names scope jd <;>
+      simp [decodeRhs, ha, hb] at h
+    subst expr
+    simp [elimDead, readVar_fixed ha, readVar_fixed hb]
+  | div id jd =>
+    cases ha : readVar names scope id <;> cases hb : readVar names scope jd <;>
+      simp [decodeRhs, ha, hb] at h
+    subst expr
+    simp [elimDead, readVar_fixed ha, readVar_fixed hb]
+  | mod id jd =>
     cases ha : readVar names scope id <;> cases hb : readVar names scope jd <;>
       simp [decodeRhs, ha, hb] at h
     subst expr

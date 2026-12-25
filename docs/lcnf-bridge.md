@@ -10,7 +10,8 @@ port of that function.
 The input is closed, straight-line `Code .pure`: a sequence of
 `Nat`-typed lets followed by a return of an earlier binder. Right-hand
 sides may be Nat literals, references to earlier bindings, or exact
-applications of `Nat.zero`, `Nat.succ`, and `Nat.add`. The decoder
+applications of `Nat.zero`, `Nat.succ`, `Nat.add`, `Nat.mul`, `Nat.sub`, `Nat.div`, and
+`Nat.mod`. The decoder
 requires the specified number and kind of arguments and no universe
 arguments. It checks scoping and rejects duplicate binders. Input and
 output share the input's free-variable identifiers when numbering names;
@@ -90,10 +91,12 @@ lake env lean LeanInLean/PassTests.lean
 The second command applies upstream `Decl.elimDeadVars` to 256
 constructed fixtures and 512 generated dependency graphs. It also
 lowers 16 Lean expressions through upstream `toLCNF` before applying
-the pass. All 784 accepted pairs are evaluated directly on their LCNF
+the pass. The original 784 accepted pairs are evaluated directly on their LCNF
 instructions. The total producer matches the decoded upstream result
-on all 784 inputs, and rejects six malformed or unsupported inputs.
-Ten checker negative controls also test rejection. A separate pair of
+on all original 784 inputs, and rejects six malformed or unsupported inputs.
+Ten original checker negative controls also test rejection. The
+[arithmetic extension](arithmetic-fragment.md) adds 800 accepted inputs and
+six negative controls, for 1,584 accepted inputs in total. A separate pair of
 concrete LCNF terms has a certificate proved by kernel reduction
 (`decide +kernel`, not `native_decide`). Producer acceptance also
 reduces in the kernel on this fixture. That pair is independent of

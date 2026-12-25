@@ -117,7 +117,7 @@ private def testRejects : CompilerM Unit := do
   let forwardRef : Code .pure := .let early (.let b (.return early.fvarId))
   let alteredType := { a with type := mkConst ``Bool }
   let str ← newLet (.lit (.str "unsupported"))
-  let unknownName ← newLet (.const ``Nat.mul [] #[.fvar a.fvarId, .fvar a.fvarId])
+  let unknownName ← newLet (.const ``Nat.pow [] #[.fvar a.fvarId, .fvar a.fvarId])
   let rejected : List (String × Code .pure × Code .pure) := [
     ("unoptimized", input, input),
     ("changed live value", input, .let changed (.return a.fvarId)),
@@ -161,6 +161,135 @@ private def runLowered : CompilerM Unit := do
       throwError "unexpected native result on lowered fixture {i}"
   logInfo "ElimDead: 16 Lean expressions lowered by upstream toLCNF and accepted"
 
+private def arithmeticInputs : List Nat :=
+  [0, 1, 2, 3, 17, 63, 18446744073709551617, 36893488147419103235]
+
+private def arithmeticOps : List (Name × (Nat → Nat → Nat)) :=
+  [(``Nat.mul, Nat.mul), (``Nat.sub, Nat.sub), (``Nat.div, Nat.div), (``Nat.mod, Nat.mod)]
+
+/-- Matched native compiler and model checks, including arbitrary-precision
+values, operand order, truncated subtraction, and zero divisors. -/
+private def runArithmetic : CompilerM Unit := do
+  let mut checked : Nat := 0
+  for (fn, op) in arithmeticOps do
+    for x in arithmeticInputs do
+      for y in arithmeticInputs do
+        let a ← newLet (.lit (.nat x))
+        let b ← newLet (.lit (.nat y))
+        let live ← newLet (.const fn [] #[.fvar a.fvarId, .fvar b.fvarId])
+        let dead ← newLet (.const fn [] #[.fvar b.fvarId, .fvar a.fvarId])
+        let deadChain ← newLet (.const ``Nat.succ [] #[.fvar dead.fvarId])
+        let input : Code .pure :=
+          .let a (.let b (.let live (.let dead (.let deadChain (.return live.fvarId)))))
+        let output ← applyUpstream input
+        unless checkPassResult input output do
+          throwError "arithmetic upstream rejected: {fn} {x} {y}"
+        checkProducer input output
+        unless evalNative (fun _ => 0) input == some (op x y) &&
+            evalNative (fun _ => 91) output == some (op x y) do
+          throwError "arithmetic value mismatch: {fn} {x} {y}"
+        unless countLets output == 3 do
+          throwError "arithmetic dead chain was not eliminated"
+        let some twice := produceAccepted output
+          | throwError "optimized arithmetic output rejected"
+        unless twice == output do throwError "second native pass changed the output"
+        checked := checked + 1
+  logInfo m!"ElimDead: {checked} new binary-arithmetic boundary cases accepted"
+
+private def arithmeticRejects : CompilerM Unit := do
+  let a ← newLet (.lit (.nat 9))
+  let b ← newLet (.lit (.nat 2))
+  let d ← newLet (.const ``Nat.sub [] #[.fvar a.fvarId, .fvar b.fvarId])
+  let input : Code .pure := .let a (.let b (.let d (.return d.fvarId)))
+  let wrongOrder := { d with value := LetValue.const ``Nat.sub [] #[.fvar b.fvarId, .fvar a.fvarId] }
+  let wrongOperator := { d with value := LetValue.const ``Nat.div [] #[.fvar a.fvarId, .fvar b.fvarId] }
+  for changed in [wrongOrder, wrongOperator] do
+    if checkPassResult input (.let a (.let b (.let changed (.return d.fvarId)))) then
+      throwError "changed arithmetic expression was accepted"
+  let bad : List (LetValue .pure) :=
+    [.const ``Nat.mul [] #[.fvar a.fvarId], .const ``Nat.mod [] #[.fvar a.fvarId, .fvar b.fvarId, .fvar a.fvarId],
+     .const ``Nat.div [.zero] #[.fvar a.fvarId, .fvar b.fvarId],
+     .const ``Nat.sub [] #[.fvar a.fvarId, .erased]]
+  for value in bad do
+    let d' := { d with value := value }
+    let code : Code .pure := .let a (.let b (.let d' (.return d.fvarId)))
+    if (produceAccepted code).isSome then throwError "malformed arithmetic operation was admitted"
+  logInfo "Arithmetic negative controls: six rejected"
+
+private def runArithmeticLowered : CompilerM Unit := do
+  let mut checked : Nat := 0
+  for (fn, op) in arithmeticOps do
+    for x in List.range 8 do
+      let nat := mkConst ``Nat
+      let y := (x + 3) % 8
+      let arg := mkApp2 (mkConst fn) (.bvar 1) (.bvar 0)
+      let e := Lean.Expr.letE `x nat (natConstructors x)
+        (.letE `y nat (natConstructors y) arg false) false
+      let before ← toLCNF e nat
+      let after ← applyUpstream before
+      unless checkPassResult before after do
+        throwError "lowered arithmetic rejected: {fn} {x} {y}: {← ppCode before}"
+      checkProducer before after
+      unless evalNative (fun _ => 19) before == some (op x y) &&
+          evalNative (fun _ => 29) after == some (op x y) do
+        throwError "lowered arithmetic semantics differed"
+      checked := checked + 1
+  logInfo m!"ElimDead: {checked} lowered arithmetic expressions accepted"
+
+
+/-- An independent dependency-index oracle checks the exact retained set,
+not merely equal results or agreement between the two implementations. -/
+private def runMixedGraphs : CompilerM Unit := do
+  let mut removed : Nat := 0
+  for seed in List.range 512 do
+    let mut state := seed + 1
+    let mut decls : Array (LetDecl .pure) := #[← newLet (.lit (.nat (seed % 17)))]
+    let mut values : Array Nat := #[seed % 17]
+    let mut deps : Array (List Nat) := #[[]]
+    for _ in List.range (6 + seed % 16) do
+      state := next state
+      let i := state % decls.size
+      state := next state
+      let j := state % decls.size
+      state := next state
+      let x := decls[i]!.fvarId
+      let y := decls[j]!.fvarId
+      let a := values[i]!
+      let b := values[j]!
+      let (rhs, value, dependencies) : LetValue .pure × Nat × List Nat :=
+        match (state / 16) % 8 with
+        | 0 => (.lit (.nat (state % 19)), state % 19, [])
+        | 1 => (.fvar x #[], a, [i])
+        | 2 => (.const ``Nat.succ [] #[.fvar x], a+1, [i])
+        | 3 => (.const ``Nat.add [] #[.fvar x, .fvar y], a+b, [i,j])
+        | 4 => (.const ``Nat.mul [] #[.fvar x, .fvar y], a*b, [i,j])
+        | 5 => (.const ``Nat.sub [] #[.fvar x, .fvar y], a-b, [i,j])
+        | 6 => (.const ``Nat.div [] #[.fvar x, .fvar y], a/b, [i,j])
+        | _ => (.const ``Nat.mod [] #[.fvar x, .fvar y], a%b, [i,j])
+      decls := decls.push (← newLet rhs)
+      values := values.push value
+      deps := deps.push dependencies
+    let result := next state % decls.size
+    let input := decls.foldr (fun d k => .let d k) (.return decls[result]!.fvarId)
+    let output ← applyUpstream input
+    checkProducer input output
+    let mut live := [result]
+    for i in (List.range decls.size).reverse do
+      if live.contains i then
+        for dep in deps[i]! do
+          if !live.contains dep then live := dep :: live
+    let expected := ((List.range decls.size).filter live.contains).map fun i => decls[i]!.fvarId
+    unless binderIds output == some expected do
+      throwError "retained binder set differs from dependency oracle on graph {seed}"
+    unless evalNative (fun _ => 0) input == some values[result]! &&
+        evalNative (fun _ => 55) output == some values[result]! do
+      throwError "mixed graph arithmetic value mismatch on graph {seed}"
+    let some twice := produceAccepted output | throwError "mixed output rejected"
+    unless twice == output do throwError "second native pass changed mixed output"
+    removed := removed + (decls.size - expected.length)
+  logInfo m!"ElimDead: 512 mixed arithmetic graphs matched independent dependency oracle ({removed} bindings removed)"
+
+
 private def certificateInput : Code .pure :=
   let x : LetDecl .pure := ⟨⟨`certificate.x⟩, `x, mkConst ``Nat, .lit (.nat 19)⟩
   let y : LetDecl .pure := ⟨⟨`certificate.y⟩, `y, mkConst ``Nat, .lit (.nat 23)⟩
@@ -189,7 +318,7 @@ example : (match produceAccepted certificateInput with
   decide +kernel
 
 run_meta do
-  (runFixtures *> runGraphs *> testRejects *> runLowered).run
-  logInfo "Producer: matched the decoded upstream result on 784 inputs"
+  (runFixtures *> runGraphs *> testRejects *> runLowered *> runArithmetic *> arithmeticRejects *> runArithmeticLowered *> runMixedGraphs).run
+  logInfo "Producer: matched the decoded upstream result on 1584 inputs"
 
 end LeanInLean.PassTests

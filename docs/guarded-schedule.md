@@ -109,3 +109,11 @@ match exactly. The compiled definition evaluates to 2. This demonstrates
 nontrivial elimination in the opt-in schedule, not an improvement to the
 final code produced by stock Lean. Ordinary numeral notation still reaches
 the later checkpoint with an identity plan in the existing regression.
+
+## Arithmetic source witness
+
+The early scheduled pass additionally admits a source expression composed of
+`Nat.mul`, `Nat.sub`, `Nat.div` and `Nat.mod` on native literals,
+reduces 13 lets to 11, preserves the exact retained context entries, and
+leaves the compiled result equal to 1. See the
+[arithmetic fragment audit](arithmetic-fragment.md) for its scope.
